@@ -11,6 +11,7 @@ import os
 import re
 import sqlite3
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -36,6 +37,7 @@ def one_line(text: str, limit: int = 240) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+NEUTRAL_EVENTS = ["update", "updated", "existing", "current", "unchanged", "relisted", "edit", "edited", "photo_change", "photos"]  # change nothing by themselves
 NO_COUNT = 10 ** 9  # stands for the photo count where the feed has none: always enough, never printed
 
 
@@ -44,6 +46,7 @@ class Run:
         self.con, self.pack, self.llm, self.config = con, pack, llm, config
         self.run_id, self.run_date = run_id, run_date
         self.auto_published: list[int] = []  # take-downs to write to the outbox after commit
+        self.warm: dict = {}                    # item id -> the writer's first draft, asked for ahead of its turn
         self.emails_blocked: str | None = None  # set when emailing cannot be done safely in this run
         self.held_addresses: set = set()        # a reply that may ask to stop is waiting for the next run
         self.owed_waiting: set = set()          # owed emails that did not get a turn in this run
@@ -334,6 +337,7 @@ class Run:
         off = lambda r: sold(r) or r.get(self.pack["feed"]["status"], "").lower() not in adv["statuses"]
         sold_words = {w.lower() for w in [*adv["sold_statuses"], *adv["sold_events"]]}
         untouched: set[str] = set()
+        down_now: set[str] = set()
         for row in rows:
             item_id = canonical_id(row.get(id_field, ""))
             row[id_field] = item_id
@@ -354,6 +358,7 @@ class Run:
                     self.con.execute("UPDATE items SET status=? WHERE item_id=?", (adv["sold_statuses"][0], item_id))
                     self.flag(item_id, f"feed row for {item_id} is malformed ({row[ROW_PROBLEM]}) but says sold: {count} live ad(s) taken down; check the row")
                     self.decide(item_id, "takedown" if count else "flag", f"malformed feed row that says sold: {count} live ad(s) taken down, open drafts withdrawn, flagged")
+                    down_now.add(item_id)
                 else:
                     self.flag(item_id, f"feed row for {item_id} is malformed: {row[ROW_PROBLEM]}; nothing was changed for it")
                     self.decide(item_id, "flag", f"malformed feed row ({row[ROW_PROBLEM]}); not advertised, nothing taken down")
@@ -370,6 +375,9 @@ class Run:
         self.conflicts = conflicts
         plans = []
         for item_id, row in seen.items():
+            if item_id in down_now:  # another row for it could not be read and says sold: nothing is drafted from this one today
+                self.decide(item_id, "skip", "another row for this stock number says sold; not advertised until the feed is clear")
+                continue
             if item_id in conflicts:
                 self.flag(item_id, f"{self.title(row)}: the feed has two different rows for this stock number")
                 if sold(row):
@@ -417,13 +425,14 @@ class Run:
         flagged, plan = 0, None
 
         if status in adv["sold_statuses"] or event in adv["sold_events"]:
-            count = self.takedown(item_id, "sold")
+            gone = status if status in adv["sold_statuses"] else adv["sold_statuses"][0]  # this business's own word: sold, leased
+            count = self.takedown(item_id, gone)
             if count and self.pack["takedown"].get("requires_approval"):
-                self.decide(item_id, "takedown", f"sold: take-down of {count} live ad(s) queued for approval")
+                self.decide(item_id, "takedown", f"{gone}: take-down of {count} live ad(s) queued for approval")
             elif count:
-                self.decide(item_id, "takedown", f"sold: {count} live ad(s) taken down in this run")
+                self.decide(item_id, "takedown", f"{gone}: {count} live ad(s) taken down in this run")
             else:
-                self.decide(item_id, "skip", "sold: no live ads to take down")
+                self.decide(item_id, "skip", f"{gone}: no live ads to take down")
             status = status if status in adv["sold_statuses"] else adv["sold_statuses"][0]
         elif status not in adv["statuses"]:
             shown = status if re.fullmatch(r"[a-z0-9_ -]{1,30}", status) else "not a recognised status"
@@ -436,7 +445,7 @@ class Run:
             for stale in self.open_queue(item_id=item_id, kinds=("takedown",)):
                 self.withdraw(stale, f"{item_id} is available again")
             problems = []
-            known_events = {"", *(e.lower() for key in ("sold_events", "price_change_events", "new_events", "known_events") for e in adv.get(key, ["new"] if key == "new_events" else []))}
+            known_events = {"", *(e.lower() for key in ("sold_events", "price_change_events", "new_events", "known_events") for e in adv.get(key, ["new"] if key == "new_events" else NEUTRAL_EVENTS if key == "known_events" else []))}
             if event not in known_events:
                 shown = event if re.fullmatch(r"[a-z0-9_ -]{1,30}", event) else "not a recognised event"
                 self.flag(item_id, f"{title}: the feed event '{shown}' is not one the rules know; it was read as no event, check whether this {self.pack.noun} is still for sale")
@@ -464,7 +473,9 @@ class Run:
                 elif name != feed["id"] and ([h for h in validate.banned_hits(value, self.pack) if h.lower() not in name_words] or
                                              set(validate.words_in(value)) & {w.lower() for w in feed.get("name_banned_words", [])}):
                     # these fields go into every ad and email word for word, so they get the same check as copy
-                    problems.append(f"the '{name}' field holds wording that ads may not use, so no copy is written from it")
+                    which = sorted({h.lower() for h in validate.banned_hits(value, self.pack) if h.lower() not in name_words} |
+                                   (set(validate.words_in(value)) & {w.lower() for w in feed.get("name_banned_words", [])}))
+                    problems.append(f"the '{name}' field holds wording that ads may not use ({one_line(', '.join(which), 60)}), so no copy is written from it")
             if problems and live:
                 problems.append(f"{len(live)} live ad(s) stay up and may be out of date")
             if problems:
@@ -528,6 +539,8 @@ class Run:
 
         def go(plan: dict, withdraw: str | None = None, fresh: bool = False) -> dict | None:
             """Every reason to advertise passes here: a rejection, the retry limit and the typo check hold whatever the reason."""
+            if not feed["photos"] and plan.get("reason"):  # this business counts no photos: its reasons do not mention them
+                plan["reason"] = re.sub(r"[,;:]?\s*%d photos\b" % NO_COUNT, "", plan["reason"])
             if retry >= cap:
                 self.decide(item_id, "skip", f"copy failed the checks in {retry} runs; not retried again, see the flags")
                 return None
@@ -535,7 +548,7 @@ class Run:
             if who:
                 self.decide(item_id, "skip", f"ads were rejected by {who} at this price; not drafted again until the price changes")
                 return None
-            if not plan.get("probe"):
+            if not plan.get("probe") and not plan.get("reused"):
                 shown = [int(a["price"]) for a in live if (a["price"] or "").isdigit()]
                 shown += [int(p) for p in (db.loads(d["payload"], {}).get("price") for d in drafts) if str(p or "").isdigit()]
                 shown += [int(mem["price"])] if mem and (mem["price"] or "").isdigit() else []
@@ -566,13 +579,16 @@ class Run:
             return go({**base, "trigger": "redraft", "reason": f"the feed changed this {self.pack.noun}'s details before the first ads were approved; drafts rewritten from the current data ({price_label})"},
                       f"the feed changed this {self.pack.noun}'s details before the drafts were approved")
         if changed and live:
-            words = lambda d: set(re.findall(r"[a-z0-9]+", " ".join(str(d.get(f) or "") for f in feed["title_fields"]).lower()))
+            core = feed["title_fields"][:-1] or feed["title_fields"]  # the last title field (a variant, a trim) is corrected often: it does not decide
+            words = lambda d: set(re.findall(r"[a-z0-9]+", " ".join(str(d.get(f) or "") for f in core).lower()))
             then, now = words(db.loads(mem["data"], {})), words(row)
             if then and now and len(then & now) * 2 < len(then | now):  # mostly other words: another item under a reused number
+                self.ok_before[item_id] = None  # the old item's price says nothing about this one
+                self.con.execute("UPDATE items SET ok_price=NULL WHERE item_id=?", (item_id,))
                 count = self.takedown(item_id, f"the stock number now belongs to another {self.pack.noun}")
                 self.flag(item_id, f"{self.title(row)}: stock number {item_id} was advertised as {one_line(self.title(db.loads(mem['data'], {})), 60)}; those {count} live ad(s) were taken down and this {self.pack.noun} is drafted as new")
                 self.decide(item_id, "takedown", f"the stock number now names a different {self.pack.noun}: {count} live ad(s) for the old one taken down")
-                return go({**base, "trigger": "new", "reason": f"new {self.pack.noun} under a reused stock number; {photos} photos, {price_label}"}, fresh=True)
+                return go({**base, "trigger": "new", "reused": True, "reason": f"new {self.pack.noun} under a reused stock number; {photos} photos, {price_label}"}, fresh=True)
             for draft in drafts:
                 self.withdraw(draft, f"the feed changed this {self.pack.noun}'s details after the draft was written")
             drafts = []
@@ -611,9 +627,11 @@ class Run:
                     if drafts and all(db.loads(d["payload"], {}).get("price") == current for d in drafts):
                         self.decide(item_id, "skip", f"corrected drafts at {price_label} are already waiting for a decision")
                         return None
-                    self.flag(item_id, f"{self.title(row)}: price is now {price_label} but the live ads show {old_label}; corrected drafts are in the queue")
-                    return go({**base, "trigger": "redraft", "reason": f"price changed from {old_label} to {price_label} while ads are live: corrected drafts queued, the live ads stay up until they are approved"},
+                    plan = go({**base, "trigger": "redraft", "reason": f"price changed from {old_label} to {price_label} while ads are live: corrected drafts queued, the live ads stay up until they are approved"},
                               f"superseded by the price {price_label}")
+                    self.flag_once(item_id, f"{self.title(row)}: price is now {price_label} but the live ads show {old_label}; " +
+                                   ("corrected drafts are in the queue" if plan else "no corrected drafts are queued, so the live ads are out of date"))
+                    return plan
                 else:
                     self.decide(item_id, "skip", "price change without two comparable prices; not re-advertised")
                 return None
@@ -634,15 +652,16 @@ class Run:
             elif drop < 0:
                 limit = adv.get("max_price_drop_percent", 100)
                 if live and limit < 100 and price * (100 - limit) > baseline * 100:  # a jump that large reads as a typo: nothing is drafted at it
-                    self.flag(item_id, f"{self.title(row)}: price rose from {money(baseline)} to {money(price)}, which is unusually large and may be a typo; live ads still show the old price")
-                    self.decide(item_id, "flag", f"price rose by {money(-drop)}, unusually large; flagged and nothing drafted at it, live ads show the old price")
+                    self.flag_once(item_id, f"{self.title(row)}: price rose from {money(baseline)} to {money(price)}, which is unusually large and may be a typo; nothing is drafted at it, live ads still show the old price")
                 elif live:
                     if drafts and all(db.loads(d["payload"], {}).get("price") == current for d in drafts):
                         self.decide(item_id, "skip", f"corrected drafts at {money(price)} are already waiting for a decision")
                         return None
-                    self.flag(item_id, f"{self.title(row)}: price rose from {money(baseline)} to {money(price)}; live ads still show the old price, corrected drafts are in the queue")
-                    return go({**base, "trigger": "redraft", "reason": f"price rose from {money(baseline)} to {money(price)} while ads are live: corrected drafts queued, the live ads stay up until they are approved"},
+                    plan = go({**base, "trigger": "redraft", "reason": f"price rose from {money(baseline)} to {money(price)} while ads are live: corrected drafts queued, the live ads stay up until they are approved"},
                               f"superseded by the price {money(price)}")
+                    self.flag_once(item_id, f"{self.title(row)}: price rose from {money(baseline)} to {money(price)}; live ads still show the old price, " +
+                                   ("corrected drafts are in the queue" if plan else "no corrected drafts are queued, so the live ads are out of date"))
+                    return plan
                 else:
                     self.decide(item_id, "skip", f"price rose by {money(-drop)}; a rise is not a reason to advertise")
             else:
@@ -873,7 +892,7 @@ class Run:
                     notes.append("the message holds instruction-like text; treat the summary with care")
                 sold = [it["item_id"] for it in entry["about"] if it["status"] in adv["sold_statuses"]]
                 if sold:
-                    notes.append(f"stock {', '.join(sold)} is sold")
+                    notes.append(f"stock {', '.join(sold)} is {self.pack['advertise']['sold_statuses'][0]}")
                     if category in ("other", "viewing_request") and sold_category:
                         category = sold_category
                 full = summary + (f" [{'; '.join(notes)}]" if notes else "")
@@ -955,12 +974,22 @@ class Run:
                 numbers.add(str(value))
         return numbers
 
-    def draft_ads(self, plan: dict) -> bool:
-        """Writer drafts all channels for one item; code and the reviewer check; one retry."""
+    def warm_ads(self, plans: list[dict]) -> None:
+        """Asks the writer for every item's first draft side by side. Nothing else changes: each draft is still checked,
+        reviewed, retried and queued one item at a time, in order, and an error surfaces at that item's turn."""
+        workers = int(self.config.get("parallel_calls", 1) or 1)
+        if workers < 2 or len(plans) < 2:
+            return
+        pool = ThreadPoolExecutor(max_workers=min(workers, len(plans)))
+        for plan in plans:
+            self.warm[plan["id"]] = pool.submit(self.llm.call, "writer", "write_ads", roles.writer_system(self.pack), self.ads_request(plan), roles.ads_schema(self.pack))
+        pool.shutdown(wait=False)
+
+    def ads_request(self, plan: dict) -> dict:
+        """What the writer is given for one item: its name, details, price as shown, vetted facts and each channel's room."""
         pack, row = self.pack, plan["row"]
         adv = pack["advertise"]
         price = plan["price"]
-        prices = {v for v in (price, plan["old_price"]) if v is not None}
         channels = {}
         for name, spec in pack["channels"].items():
             budget = {}
@@ -973,13 +1002,23 @@ class Run:
         data = {
             "item": self.title(row),
             "details": self.details(row),
-            "price_display": money(price) if price is not None else adv["poa_text"],
+            "price_display": validate.shown(self.pack, price) if price is not None else adv["poa_text"],
             "facts": plan["facts"],
             "why_now": {"price_drop": "price drop", "new": "new in stock"}.get(plan["trigger"], "in stock"),
             "channels": channels,
         }
         if plan["old_price"] is not None:
-            data["old_price_display"] = money(plan["old_price"])
+            data["old_price_display"] = validate.shown(self.pack, plan["old_price"])
+        return data
+
+    def draft_ads(self, plan: dict) -> bool:
+        """Writer drafts all channels for one item; code and the reviewer check; one retry."""
+        pack, row = self.pack, plan["row"]
+        adv = pack["advertise"]
+        price = plan["price"]
+        prices = {v for v in (price, plan["old_price"]) if v is not None}
+        ahead = self.warm.pop(plan["id"], None)
+        data = self.ads_request(plan)
         source = {k: data[k] for k in ("item", "details", "price_display", "facts", "why_now")}
         if "old_price_display" in data:
             source["old_price_display"] = data["old_price_display"]
@@ -1001,7 +1040,8 @@ class Run:
             if problems:
                 data["problems"] = problems
             try:
-                draft = validate.as_dict(self.llm.call("writer", "write_ads", roles.writer_system(pack), data, roles.ads_schema(pack)))
+                first, ahead = ahead, None
+                draft = validate.as_dict(first.result() if first else self.llm.call("writer", "write_ads", roles.writer_system(pack), data, roles.ads_schema(pack)))
             except LLMRefusal:
                 problems = ["the writer declined to write this item"]
                 break
@@ -1216,9 +1256,10 @@ class Run:
                     continue
                 price, ceiling = plan["price"], w["max_price"]
                 # A budget written into the wants text ("hatchback under $15k") counts as much as the max_price column: the lower one wins.
-                said = re.search(r"\b(?:under|below|max(?:imum)?|up to|less than|no more than|budget(?: of)?)\s*\$\s*(\d[\d,]*(?:\.\d+)?)\s*(k\b)?", w["wants"] or "", re.IGNORECASE)
-                if said:
-                    stated = int(float(said.group(1).replace(",", "")) * (1000 if said.group(2) else 1))
+                said = re.search(r"(?<!not )(?<!nothing )(?<!never )(?<!no )\b(?:under|below|max(?:imum)?|up to|less than|no more than|budget(?: of)?)\s*\$\s*"
+                                 r"(\d{1,3}(?:,\d{3})+|\d+)\s*(k\b|thousand\b)?(?![\d.,]|\s*(?:k|thousand)\b|\s*\d|\s*[-\u2013]|\s*(?:to|and|or)\s*\$)", w["wants"] or "", re.IGNORECASE)
+                if said:  # anything less plain ("$25.000", "$30k-$40k", "not under $15k") is left to the max_price column
+                    stated = int(said.group(1).replace(",", "")) * (1000 if said.group(2) else 1)
                     ceiling = stated if ceiling is None or ceiling < 0 else min(ceiling, stated)
                 if price is None and not rules.get("poa_can_match", False):
                     self.decide(label, "skip", f"{name} fits '{w['wants']}' but has no price to check against the budget")
@@ -1264,7 +1305,7 @@ class Run:
         titles = self.pack["feed"]["title_fields"]
         labels = self.pack["feed"].get("detail_labels") or {}  # what a detail is called in copy: length_ft -> ft
         extras = ", ".join(f"{int(v):,} {labels.get(k, k)}" if v.isdigit() else f"{v} {labels.get(k, k)}" for k, v in self.details(row).items() if k not in titles)
-        price = money(plan["price"]) if plan["price"] is not None else adv["poa_text"]
+        price = validate.shown(self.pack, plan["price"]) if plan["price"] is not None else adv["poa_text"]
         facts = "".join(f" {f[:1].upper()}{f[1:].rstrip('.')}." for f in plan.get("facts", [])[:3]) if with_facts else ""
         return f"- {self.title(row)}{f' ({extras})' if extras else ''}: {price}.{facts}"
 
@@ -1351,7 +1392,7 @@ class Run:
             if self.config.get("reviewer_enabled", True):
                 source = {"first_name": data["first_name"], "wants": data["wants"], "why_now": "new in stock",
                           "items": [{"item": self.title(p["row"]), "details": self.details(p["row"]), "facts": p.get("facts", []),
-                                     "price_display": money(p["price"]) if p["price"] is not None else adv["poa_text"]} for p in plans]}
+                                     "price_display": validate.shown(self.pack, p["price"]) if p["price"] is not None else adv["poa_text"]} for p in plans]}
                 try:
                     review = validate.as_dict(self.llm.call("reviewer", "review_email", roles.reviewer_system(pack),
                                                             {"source": source, "draft": {"subject": subject, "body": body}}, roles.REVIEW_SCHEMA))
@@ -1636,10 +1677,11 @@ def execute(*, run_date: str, data_dir: Path, pack: Pack, config: dict, llm_fact
         mine = {"name": str(pack["business"]["name"]), "feed": files["feed"], "id": pack["feed"]["id"], "noun": pack.noun}
         bound = con.execute("SELECT value FROM meta WHERE key='business'").fetchone()
         theirs = db.loads(bound["value"], {}) if bound else {}
-        if theirs and theirs.get("name") != mine["name"] and any(theirs.get(k) != mine[k] for k in ("feed", "id", "noun")):
+        renamed = {str(n).strip().lower() for n in pack["business"].get("previous_names") or []}
+        if theirs and theirs.get("name") != mine["name"] and str(theirs.get("name")).strip().lower() not in renamed:
             con.execute("ROLLBACK")
             write_alert(out_dir, run_date, "memory", f"the memory file {db_path.name} belongs to '{one_line(str(theirs.get('name')), 60)}' and this pack is '{mine['name']}'; "
-                        "give this business its own --state and --out", EXIT_DATA)
+                        "give this business its own --state and --out (if the same business was renamed, list the old name under business.previous_names)", EXIT_DATA)
             return EXIT_DATA
         llm = llm_factory()
         cur = con.execute("INSERT INTO runs(run_date, data_dir, input_hash, status, started_at) VALUES (?,?,?,?,?)",
@@ -1678,6 +1720,7 @@ def execute(*, run_date: str, data_dir: Path, pack: Pack, config: dict, llm_fact
             run.decide(plan["id"], "defer", f"more than {cap} {pack.noun}s to draft in one run; this one is drafted in the next run")
         plans = plans[:cap]
         run.vet_facts(plans)
+        run.warm_ads(plans)
         spent = False
         for plan in plans:
             if spent:  # the token cap for this run is reached: the rest stay owed and go first next time

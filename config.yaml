@@ -17,6 +17,8 @@ reviewer_enabled: true
 # If a safety classifier declines a request, let the API retry it on a fallback model.
 refusal_fallback: true
 # Hard stop for one run, input plus output tokens.
+# Writer calls for different cars run side by side (1 = one after another). Checks, review and the queue stay in order.
+parallel_calls: 6
 max_tokens_per_run: 400000
 
 # US$ per million tokens, used only for the cost log.

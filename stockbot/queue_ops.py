@@ -342,7 +342,7 @@ def read_approvals_file(path: Path) -> tuple[list[tuple[int, str, str]], list[st
             raw_id = (row.get(names["id"]) or "").strip()
             verdict = (row.get(names["decision"]) or "").strip().lower()
             note = (row.get(names.get("note", "")) or "").strip() if "note" in names else ""
-            if None in row or any(v is None for v in row.values()) or "\n" in note:
+            if None in row or row.get(names["id"]) is None or row.get(names["decision"]) is None or "\n" in note:  # a row may leave the note off
                 unread.append(f"line {number}: the cells do not match the header")
             elif raw_id.isdigit() and len(raw_id) < 16 and verdict in APPROVE | REJECT:
                 verdict = "approved" if verdict in APPROVE else "rejected"

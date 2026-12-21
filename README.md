@@ -18,7 +18,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
-uv run pytest               # 476 tests, no key or network needed
+uv run pytest               # 490 tests, no key or network needed
 scripts/three_runs.sh       # the three hand-back runs, results in runs/
 ```
 
@@ -165,7 +165,7 @@ No role is given tools. Each can only return JSON, which code then checks.
 | Car names | "Like New", "5yr Wty", "Hurry Last One", "RWC Rego" or a spelled-out phone number in a make, model or variant: flagged, not advertised |
 | Approvals file | A file with a column named twice, an unclosed quote, or one id both approved and rejected decides nothing for those lines |
 | Rules changed | Live ads that no longer fit the rules (a new licence line, a banned word, a removed channel) are named once for Shane and never changed by the run. A raised photo minimum flags the car instead of redrafting it for ever. A raised drop threshold withdraws a waiting price-drop draft. Copy that kept failing the old rules gets a fresh start |
-| Two businesses | A memory file belongs to one business: another pack pointed at it stops with an alert |
+| Two businesses | A memory file belongs to one business: a pack with another business name stops with an alert, even when it uses the same file names. A renamed business lists its old name under `business.previous_names` |
 
 ## Security
 
@@ -216,7 +216,7 @@ Nothing about cars is in the code. A business is one folder: `SKILL.md` (rules a
 uv run bot --pack examples/tidewater-caravans/pack --state /tmp/van/bot.db --out /tmp/van/out run --date 2026-12-21 --data examples/tidewater-caravans/day1
 ```
 
-It was run with real Claude API calls for both days and gave the right outcome for every row; the tests run it offline.
+It was run with real Claude API calls for both days and gave the right outcome for every row; the tests run it offline. A third trial business of another shape (a rental agency: weekly rent, no watch list, no photo count, a 5% threshold, its own word for sold) was also run with real calls for both days and gave the right outcome for every row after two additions it showed were missing: the price unit, and the offending word named in the flag.
 
 To point the bot at a new business, copy a pack folder and change, in this order:
 
@@ -232,7 +232,7 @@ To point the bot at a new business, copy a pack folder and change, in this order
 
 Then rewrite `SKILL.md` for the business. Run it once with `STOCKBOT_FAKE_LLM=1` first: that checks the pack, the files and every rule in code in a few seconds and costs nothing.
 
-**When a rule changes between runs.** Edit `rules.yaml` and run again. A file that cannot work stops the run with a message that names the rule: a number written as text, a mistyped key (`min_photo`: "did you mean advertise.min_photos?"), a key written twice, a list written as one word, a pattern that does not compile, an event listed as both sold and new, a business line too long for a channel, or a `SKILL.md` that is empty or written for another business. `min_price_drop` takes dollars (`500`) or a share of the old price (`"5%"`). A feed with no photo count: leave `feed.photos` out and set `min_photos: 0`. Each business needs its own `--state` and `--out`; those options are accepted before or after the command. Drafts written before the change are checked against the rules as they are now, at the start of the next run and again at publish: a draft that no longer fits (channel limit, removed channel, business line, photo minimum, newly banned wording) is withdrawn with the reason and written again under the new rules, including one that a person had already approved. Ads that are already live are not rewritten; that needs a new version through the queue.
+**When a rule changes between runs.** Edit `rules.yaml` and run again. A file that cannot work stops the run with a message that names the rule: a number written as text, a mistyped key (`min_photo`: "did you mean advertise.min_photos?"), a key written twice, a list written as one word, a pattern that does not compile, an event listed as both sold and new, a business line too long for a channel, or a `SKILL.md` that is empty or written for another business. `min_price_drop` takes dollars (`500`) or a share of the old price (`"5%"`). A feed with no photo count: leave `feed.photos` out and set `min_photos: 0`. A business that prices by a unit sets `advertise.price_suffix` (`per week`): every price is then shown, and checked, with it. Each business needs its own `--state` and `--out`; those options are accepted before or after the command. Drafts written before the change are checked against the rules as they are now, at the start of the next run and again at publish: a draft that no longer fits (channel limit, removed channel, business line, photo minimum, newly banned wording) is withdrawn with the reason and written again under the new rules, including one that a person had already approved. Ads that are already live are not rewritten; that needs a new version through the queue.
 
 ## Approval desk (optional web page)
 
@@ -311,5 +311,5 @@ A non-zero exit code is the signal to alert on. Approval and publishing stay man
 - A feed with thousands of broken rows raises one flag per row.
 - Not expressible in `rules.yaml` yet: a price range per item, more than one email per person per run, taking back an approval.
 - A draft rewritten because the rules changed is written as a plain listing: a price-drop draft loses its "was $X" line. Live ads are not rewritten after a rule change.
-- Claude calls run one after another: the three runs take about two and a half minutes. Drafting cars in parallel would cut that.
+- The writer's first drafts for different cars are requested side by side (`parallel_calls` in `config.yaml`); review calls and emails still run one after another. The three runs take about 80 seconds.
 - After a partial approval (two of three channels approved), a later correction or small price change withdraws the third draft and does not write it again; the withdrawal has a reason line, and the channel comes back when the car is next re-advertised.

@@ -104,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return _run(args)
     except KeyboardInterrupt:  # an interrupted run writes nothing to memory: its work is one transaction
-        print("\nStopped by the keyboard. Nothing from this command was saved; run it again when ready.", file=sys.stderr)
+        print("\nStopped by the keyboard. An unfinished run saves nothing to memory; run the command again when ready.", file=sys.stderr)
         return 130
 
 

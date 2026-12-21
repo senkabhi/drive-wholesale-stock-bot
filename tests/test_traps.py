@@ -221,7 +221,9 @@ def test_one_memory_file_serves_one_business(bot):
     bot.set_rule("business", "item_noun", "boat")
     (bot.pack_dir / "SKILL.md").write_text((bot.pack_dir / "SKILL.md").read_text() + "\nHarbour Boats.\n")
     assert go(bot, "2026-12-22", [OTHER], publish=False) == 2 and not bot.rows("SELECT 1 FROM items WHERE item_id='20002'")
-    bot.set_rule("business", "item_noun", "car")  # the same yard under a new name keeps its memory
+    bot.set_rule("business", "item_noun", "car")  # a second dealer with the same file names is still another business
+    assert go(bot, "2026-12-22", [OTHER], publish=False) == 2
+    bot.set_rule("business", "previous_names", ["Drive Wholesale"])  # the same yard, renamed: it says so and keeps its memory
     assert go(bot, "2026-12-22", [OTHER], publish=False) == 0
 
 
@@ -246,3 +248,90 @@ def test_a_budget_written_into_the_wants_text_is_a_ceiling_too(bot):
     assert bot.run("2026-12-21", "d21", overrides=yes) == 0
     assert [r["recipient"] for r in bot.rows("SELECT recipient FROM queue WHERE kind='email'")] == ["ben.d@example.com"]
     assert "over the $15,000 limit" in " ".join(r for _, r in bot.decisions("W-1 Amy C."))
+
+
+def test_a_business_with_a_price_unit_and_no_photo_count(bot):
+    """Another shape of business: the price is per week, and the feed counts no photos."""
+    path = bot.pack_dir / "rules.yaml"
+    rules = yaml.safe_load(path.read_text())
+    del rules["feed"]["photos"]
+    rules["feed"]["required_columns"] = [c for c in rules["feed"]["required_columns"] if c != "photos"]
+    rules["feed"]["numeric_fields"] = [c for c in rules["feed"].get("numeric_fields", []) if c != "photos"]
+    rules["advertise"].update({"min_photos": 0, "price_suffix": "per week"})
+    rules["copy"]["banned_patterns"] = [p for p in rules["copy"]["banned_patterns"] if "week" not in p]
+    path.write_text(yaml.safe_dump(rules))
+    go(bot, "2026-12-21", [car(20000)], publish=False, watch=AMY)
+    ads = bot.rows("SELECT * FROM queue WHERE kind='ad'")
+    assert len(ads) == 3 and all("photos" not in q["reason"] and "$20,000 per week" in q["payload"] for q in ads)
+    assert "$20,000 per week" in bot.rows("SELECT payload FROM queue WHERE kind='email'")[0]["payload"]
+    assert "photos" not in bot.decisions("20001")[-1][1]
+    from stockbot import validate
+    assert validate.check_price_shown("Yours for $20,000.", pack=bot.pack, price=20000) == ["the price must be shown with its unit, as '$20,000 per week'"]
+
+# ------------------------------------------------------------------ found by an independent review of this file's round
+
+def test_a_variant_correction_is_not_a_reused_stock_number(bot):
+    go(bot, "2026-12-21", [car(20000)])
+    go(bot, "2026-12-22", [car(20000, "update").replace(",Maxx,", ",Akera Turbo AWD Auto,")], publish=False)
+    assert len(live(bot)) == 3 and not flags(bot, "was advertised as")
+
+
+def test_a_reused_number_with_a_much_cheaper_car_is_still_drafted(bot):
+    go(bot, "2026-12-21", [car(60000)])
+    go(bot, "2026-12-22", ["20001,new,2015,Kia,Rio,S,90000,9000,,12,available,Two keys."], publish=False)
+    assert not live(bot) and len(bot.rows("SELECT 1 FROM queue WHERE status='pending' AND kind='ad'")) == 3
+
+
+def test_a_broken_row_that_says_sold_beats_a_good_row_for_the_same_car(bot):
+    go(bot, "2026-12-21", [car(20000)])
+    go(bot, "2026-12-22", [car(20000, "update"), car(20000, "sold", status="sold") + ",extra"], publish=False)
+    assert not live(bot) and not bot.rows("SELECT 1 FROM queue WHERE status='pending'")
+
+
+def test_the_price_rise_flag_is_raised_once_and_not_after_a_rejection(bot):
+    go(bot, "2026-12-21", [car(20000)])
+    go(bot, "2026-12-22", [car(21000, "price_change", 20000)], publish=False)
+    con = bot.con
+    queue_ops.decide(con, queue_ops.pending_ids(con), "rejected", "tester")
+    con.execute("UPDATE handoffs SET status='resolved by tester' WHERE status='open'"); con.commit()
+    go(bot, "2026-12-23", [car(21000, "update")], publish=False)
+    assert not bot.rows("SELECT 1 FROM handoffs WHERE status='open' AND summary LIKE '%corrected drafts are in the queue%'")
+    assert not bot.rows("SELECT 1 FROM queue WHERE status='pending'")
+
+
+@pytest.mark.parametrize("wants,emailed", [("Mazda CX-5 not under $15k", True), ("Mazda CX-5 nothing under $10k", True), ("Mazda CX-5 under $25.000", True),
+                                           ("Mazda CX-5 budget $30k-$40k", True), ("Mazda CX-5 under $25 thousand", True), ("Mazda CX-5 below $18,000", False)])
+def test_only_a_plain_budget_in_the_wants_text_is_read(bot, wants, emailed):
+    yes = {"match_watchers": lambda d: {"results": [{"watch_id": w["watch_id"], "item_id": i["item_id"], "match": True, "reason": "fits"} for w in d["watchers"] for i in d["items"]]},
+           }
+    feed(bot, "d21", [car(20000)], watch=f'W-1,Amy C.,amy.c@example.com,"{wants}",30000,Y')
+    bot.run("2026-12-21", "d21", overrides=yes)
+    said = " ".join(r for _, r in bot.decisions("W-1 Amy C."))
+    assert ("is within" in said) == emailed and ("is over the" in said) != emailed
+
+
+def test_feature_names_are_not_defects_and_a_short_approvals_row_is_read(bot, tmp_path):
+    go(bot, "2026-12-21", [car(20000).replace("Two keys.", "Lane departure warning. Blind spot warning. Needs nothing.")], publish=False)
+    assert {r["flags"] for r in bot.rows("SELECT flags FROM queue")} == {"[]"}
+    path = tmp_path / "a.csv"
+    path.write_text("id,decision,note\n1,approve\n2,approve,\n")
+    assert queue_ops.read_approvals_file(path) == ([(1, "approved", ""), (2, "approved", "")], [])
+
+
+def test_an_empty_rule_and_a_merge_key(bot):
+    path = bot.pack_dir / "rules.yaml"
+    text = path.read_text()
+    path.write_text(text.replace("  min_photos: 6", "  min_photos:", 1))
+    with pytest.raises(ConfigError, match=r"advertise\.min_photos is empty"):
+        bot.pack
+    path.write_text("base: &base\n  requires_approval: false\n" + text.replace("takedown:\n  requires_approval: false", "takedown:\n  <<: *base", 1))
+    assert bot.pack["takedown"]["requires_approval"] is False
+
+
+def test_writer_calls_side_by_side_give_the_same_queue(bot, tmp_path):
+    from conftest import Bot
+    other = Bot(tmp_path / "side")
+    other.config["parallel_calls"] = 6
+    assert bot.day1() == 0 and other.day1() == 0
+    rows = lambda b: [(q["kind"], q["channel"], q["item_ids"], q["payload"], q["reason"], q["flags"]) for q in b.rows("SELECT * FROM queue ORDER BY id")]
+    assert rows(bot) == rows(other) and len(rows(bot)) == 21

@@ -23,6 +23,7 @@ class Bot:
         shutil.copytree(ROOT / "data", self.data)
         self.config = load_config()
         self.config["mcp_data"] = False  # read the files directly: fast. The MCP path has its own tests.
+        self.config["parallel_calls"] = 1  # one call at a time, so stateful stand-ins stay deterministic; test_traps covers side by side
         self.llm = None
 
     def set_rule(self, section: str, key: str, value):

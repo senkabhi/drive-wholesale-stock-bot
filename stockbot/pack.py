@@ -96,14 +96,14 @@ class Pack:
 # failing in the middle of a run or, worse, being ignored.
 INT, STR, LIST, BOOL, MAP, NUM = "a whole number", "text", "a list", "true or false", "a mapping", "a number"
 SHAPE = {
-    "business": {"name": STR, "footer": STR, "handoff_owner": STR, "item_noun": STR},
+    "business": {"name": STR, "footer": STR, "handoff_owner": STR, "item_noun": STR, "previous_names": LIST},
     "files": {"feed": STR, "watch_list": STR, "unsubscribe_log": STR, "replies": STR},
     "feed": {"max_field_length": INT, "id": STR, "event": STR, "price": STR, "old_price": STR, "photos": STR, "status": STR, "description": STR,
              "title_fields": LIST, "detail_fields": LIST, "detail_labels": MAP, "required_columns": LIST, "numeric_fields": LIST, "formats": MAP,
              "name_words_allowed": LIST, "name_banned_words": LIST, "number_contexts": MAP, "disclosure_words": LIST, "fact_banned_words": LIST},
     "advertise": {"statuses": LIST, "sold_statuses": LIST, "known_statuses": LIST, "sold_events": LIST, "price_change_events": LIST, "new_events": LIST,
                   "known_events": LIST, "max_drafted_per_run": INT, "max_draft_attempts": INT, "min_photos": INT, "min_price_drop": None, "min_price": INT,
-                  "max_price": INT, "max_price_drop_percent": NUM, "copy_attempts": INT, "price_on_application": STR, "poa_text": STR, "vet_items_per_call": INT},
+                  "max_price": INT, "max_price_drop_percent": NUM, "copy_attempts": INT, "price_suffix": STR, "price_on_application": STR, "poa_text": STR, "vet_items_per_call": INT},
     "email": {"require_unsubscribe_log": BOOL, "triggers": LIST, "opt_in_value": STR, "unsubscribe_line": STR, "subject_max": INT, "body_max": INT,
               "max_items": INT, "closing_line": STR, "banned_patterns": LIST, "poa_can_match": BOOL, "contact_policy": STR, "match_pairs_per_call": INT},
     "takedown": {"requires_approval": BOOL},
@@ -132,6 +132,8 @@ def check_shape(rules: dict) -> None:
             if key not in shape:
                 close = difflib.get_close_matches(str(key), list(shape), n=1)
                 raise ConfigError(f"rules.yaml: {section}.{key} is not a rule this bot knows" + (f"; did you mean {section}.{close[0]}?" if close else f" (known: {', '.join(sorted(shape))})"))
+            if value is None and (section, key) != ("feed", "photos"):
+                raise ConfigError(f"rules.yaml: {section}.{key} is empty; give it a value or remove the line")
             if shape[key] and value is not None and not _is(value, shape[key]):
                 shown = repr(value) if len(repr(value)) < 40 else type(value).__name__
                 raise ConfigError(f"rules.yaml: {section}.{key} must be {shape[key]}, not {shown}"
@@ -185,6 +187,7 @@ class _OneKey(yaml.SafeLoader):
 
 def _mapping(loader, node, deep=False):
     seen = set()
+    loader.flatten_mapping(node)  # YAML merge keys (<<: *anchor) are resolved first, as the standard loader does
     for key_node, _ in node.value:
         key = loader.construct_object(key_node, deep=deep)
         if key in seen:
@@ -231,7 +234,7 @@ def load_pack(path: Path) -> Pack:
         raise ConfigError("rules.yaml: 'channels' must list at least one channel")
     check_shape(rules)
     name = str(rules["business"]["name"]).strip()
-    if name and name.lower() not in skill.lower():
+    if name and name.lower() not in skill.lower() and " ".join(name.lower().split()[:2]) not in skill.lower():
         raise ConfigError(f"SKILL.md in {path} never mentions '{name}': it looks like another business's skill. Rewrite it for this business (rules.yaml wins where the two disagree)")
     footer = str(rules["business"]["footer"])
     for name, spec in rules["channels"].items():

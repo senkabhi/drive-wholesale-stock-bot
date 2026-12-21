@@ -54,7 +54,7 @@ def item_card(pack, row) -> dict:
             facts.append(f"{int(value):,} {label}" if value.isdigit() else f"{value} {label}")
     has_photo = bool(PHOTO_NAME.fullmatch(f"{row['item_id']}.jpg")) and (pack.path / "photos" / f"{row['item_id']}.jpg").is_file()
     return {"title": " ".join(str(data.get(f, "")) for f in feed["title_fields"]).strip(),
-            "price": validate.money(int(price)) if price.isdigit() else pack["advertise"]["poa_text"] if price else "",
+            "price": validate.shown(pack, int(price)) if price.isdigit() else pack["advertise"]["poa_text"] if price else "",
             "photos": str(data.get(feed.get("photos") or "", "") or ""), "facts": facts, "status": row["status"] or "",
             "photo": f"/photos/{row['item_id']}.jpg" if has_photo else ""}
 

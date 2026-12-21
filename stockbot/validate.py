@@ -208,7 +208,7 @@ def known_words(pack: Pack, source: str) -> set[str] | None:
     vocab = set(words_in(" ".join(raw) if isinstance(raw, list) else str(raw)))
     if not vocab:
         return None
-    return vocab | set(words_in(source)) | set(words_in(pack["advertise"]["poa_text"]))
+    return vocab | set(words_in(source)) | set(words_in(pack["advertise"]["poa_text"])) | set(words_in(str(pack["advertise"].get("price_suffix") or "")))
 
 
 def ungrounded(text: str, pack: Pack, source: str, allowed_numbers: set[str], phrases=()) -> list[str]:
@@ -336,6 +336,12 @@ def is_soft(problem: str) -> bool:
     return SOFT in problem
 
 
+def shown(pack: Pack, price: int) -> str:
+    """A price as copy shows it: the amount, and the unit the business sells by when it has one ('$650 per week')."""
+    suffix = str(pack["advertise"].get("price_suffix") or "").strip()
+    return f"{money(price)} {suffix}" if suffix else money(price)
+
+
 def check_price_shown(text: str, *, pack: Pack, price: int | None) -> list[str]:
     poa_text = pack["advertise"]["poa_text"]
     if price is None:
@@ -347,6 +353,8 @@ def check_price_shown(text: str, *, pack: Pack, price: int | None) -> list[str]:
         return problems
     if money(price) not in text:
         return [f"the price {money(price)} must be shown exactly"]
+    if shown(pack, price).lower() not in " ".join(text.lower().split()):
+        return [f"the price must be shown with its unit, as '{shown(pack, price)}'"]
     return []
 
 
