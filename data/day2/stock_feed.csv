@@ -1,0 +1,4 @@
+stock_no,feed_event,year,make,model,variant,km,price,old_price,photos,status,description
+10609,sold,2021,Land Rover,Range Rover Sport,DI6 183kW SE,105141,68880,,25,sold,
+10636,price_change,2023,MG,ZST,Essence,47450,19480,19980,22,available,Balance of factory warranty. Panoramic roof.
+10710,new,2022,Toyota,RAV4,GX,61000,33880,,20,available,"Two-wheel drive, one owner."

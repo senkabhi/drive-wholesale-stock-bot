@@ -1,0 +1,6 @@
+watch_id,name,email,wants,max_price,opted_in
+W-1,Amy C.,amy.c@example.com,small SUV,20000,Y
+W-2,Ben D.,ben.d@example.com,Range Rover Sport,80000,N
+W-3,Cara E.,cara.e@example.com,full-size ute,90000,Y
+W-4,Dan F.,dan.f@example.com,luxury SUV,75000,Y
+W-5,Amy C.,amy.c@example.com,compact SUV,20000,Y

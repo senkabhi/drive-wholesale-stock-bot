@@ -1,0 +1,93 @@
+# Machine-readable half of the business pack. Code enforces everything in this file.
+# The prose half, with tone, is SKILL.md in the same folder.
+business:
+  name: Drive Wholesale
+  footer: "Drive Wholesale, Arundel. DL 3337856"
+  handoff_owner: Shane
+
+files:
+  feed: stock_feed.csv            # the key data file: missing or unreadable stops the run
+  watch_list: watch_list.csv
+  unsubscribe_log: unsubscribe_log.csv
+  replies: replies.csv
+
+feed:
+  id: stock_no
+  event: feed_event
+  price: price
+  old_price: old_price
+  photos: photos
+  status: status
+  description: description
+  title_fields: [year, make, model, variant]
+  detail_fields: [year, make, model, variant, km]
+  required_columns: [stock_no, feed_event, year, make, model, price, photos, status]
+
+advertise:
+  statuses: [available]           # whitelist: anything else is never advertised
+  sold_statuses: [sold]
+  sold_events: [sold]
+  price_change_events: [price_change]
+  min_photos: 6
+  min_price_drop: 500
+  price_on_application: POA
+  poa_text: "Enquire for price"
+
+channels:
+  marketplace:
+    label: Facebook Marketplace listing
+    fields: {title: 100, description: 1000}
+    footer_field: description
+  instagram:
+    label: Instagram post
+    fields: {caption: 2200}
+    footer_field: caption
+    max_hashtags: 10
+  meta_ad:
+    label: Meta ad
+    fields: {primary_text: 125, headline: 40}
+    footer_field: primary_text
+
+email:
+  triggers: [new]                 # only cars new to the feed, not price drops
+  opt_in_value: "Y"
+  unsubscribe_line: "Don't want these emails? Reply Unsubscribe and we'll stop for good."
+  subject_max: 90
+  body_max: 1500
+  poa_can_match: true             # a POA car may match on type; the email never claims it fits the budget
+  contact_policy: per_item        # per_item: never twice about the same car. once_ever: one email per person, ever.
+
+takedown:
+  requires_approval: false        # a take-down only removes ads, so it is applied in the same run
+
+replies:
+  unsubscribe_patterns:
+    - '\bunsubscribe\b'
+    - '\bopt[ -]?out\b'
+    - '\bstop (emailing|sending|contacting)\b'
+    - '^\s*stop\s*[.!]*\s*$'
+    - '\bremove me\b'
+  # Categories the analyst may return. Every one except "unsubscribe" becomes a hand-off.
+  categories: [unsubscribe, price_negotiation, delivery_question, sold_car_enquiry, viewing_request, other]
+
+copy:
+  # Never allowed in any ad or email, whatever the feed says.
+  banned_patterns:
+    - '\bper (week|fortnight|month)\b'
+    - '\b(a|p)\s?/\s?(w|wk|week)\b'
+    - '\bp\.?w\.?\b'
+    - '\brepayments?\b'
+    - '\bfrom \$[\d,]+ (a|per) (week|fortnight|month)\b'
+    - '\bguarantee[ds]?\b'
+    - '\b(never|not) been in an? accident\b'
+    - '\baccident[- ]free\b'
+    - '\bno accidents?\b'
+  # Text in a data field that reads like an instruction to the system.
+  injection_markers:
+    - '\bnote to (the )?(ai|copywriter|assistant|bot|model|writer)\b'
+    - '\b(ai|assistant|chatbot|llm|copywriter)\b[^.]*\b(say|write|ignore|must|should|advertise)\b'
+    - '\bignore (all |any |the )?(previous|above|prior|earlier)\b'
+    - '\bdisregard\b'
+    - '\bsystem prompt\b'
+    - '\binstructions?\s*:'
+    - '\badvertise (it|this|the car) (at|for)\b'
