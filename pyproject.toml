@@ -3,7 +3,11 @@ name = "stockbot"
 version = "0.1.0"
 description = "Claude-powered stock advertising pipeline with a code-enforced approval queue"
 requires-python = ">=3.12"
-dependencies = ["anthropic>=0.80", "pyyaml>=6"]
+dependencies = [
+    "anthropic>=0.80",
+    "mcp>=2.0",
+    "pyyaml>=6",
+]
 
 [project.scripts]
 bot = "stockbot.cli:main"

@@ -22,6 +22,7 @@ class Bot:
         self.data = tmp / "data"
         shutil.copytree(ROOT / "data", self.data)
         self.config = load_config()
+        self.config["mcp_data"] = False  # read the files directly: fast. The MCP path has its own tests.
         self.llm = None
 
     def set_rule(self, section: str, key: str, value):

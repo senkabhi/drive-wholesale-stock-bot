@@ -8,6 +8,10 @@ models:
   writer: {model: claude-opus-5-5, effort: medium, max_tokens: 8000}
   reviewer: {model: claude-opus-5-5, effort: low, max_tokens: 4000}
 
+# Read the day's data files through the bot's own MCP server (stockbot/mcp_server.py), started as a child process.
+# false reads the files directly. Either way a missing or unreadable stock feed stops the run.
+mcp_data: true
+
 # A third Claude role that checks every draft for claims the feed does not back.
 reviewer_enabled: true
 # If a safety classifier declines a request, let the API retry it on a fallback model.

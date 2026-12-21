@@ -1432,16 +1432,33 @@ def execute(*, run_date: str, data_dir: Path, pack: Pack, config: dict, llm_fact
     # 1. Fail safe: the key data file is checked before memory is opened and before any model call.
     columns, problem = pack.rules.get("columns", {}), None
     renames = pack.rules.get("rename") or {}  # per file: its own column names -> the names the rules use
-    try:
-        feed_rows = read_feed(feed_path, pack["feed"]["required_columns"], renames.get("feed"))
-    except FeedError as exc:
-        problem = exc
     loaded = {}
-    for name in ("unsubscribe_log", "replies", "watch_list"):
+    via_mcp = bool(config.get("mcp_data", True))
+    if via_mcp:  # the day's files are read through the MCP server; an answer that does not come is a data failure
+        from . import mcp_client
         try:
-            loaded[name] = read_optional(data_dir / files[name], columns.get(name), renames.get(name))
+            answers = mcp_client.read_files(pack.path, db_path, data_dir, ["feed", "unsubscribe_log", "replies", "watch_list"])
+        except mcp_client.McpDataError as exc:
+            problem = FeedError(f"the data server (MCP) did not answer, so the stock feed could not be read: {one_line(str(exc), 200)}")
+            answers = {}
+        for name in ("feed", "unsubscribe_log", "replies", "watch_list"):
+            answer = answers.get(name) or {}
+            loaded[name] = answer.get("rows") if answer.get("status") == "ok" else None
+            if answer.get("status") == "error":
+                problem = problem or FeedError(str(answer.get("message", "")))
+        feed_rows = loaded["feed"]
+        if feed_rows is None and not problem:
+            problem = FeedError(f"stock feed file is missing: {feed_path}")
+    else:
+        try:
+            feed_rows = read_feed(feed_path, pack["feed"]["required_columns"], renames.get("feed"))
         except FeedError as exc:
-            loaded[name], problem = None, problem or exc
+            problem = exc
+        for name in ("unsubscribe_log", "replies", "watch_list"):
+            try:
+                loaded[name] = read_optional(data_dir / files[name], columns.get(name), renames.get(name))
+            except FeedError as exc:
+                loaded[name], problem = None, problem or exc
     unsub_rows, reply_rows, watch_rows = loaded["unsubscribe_log"], loaded["replies"], loaded["watch_list"]
     if problem:
         write_alert(out_dir, run_date, "data_file", str(problem), EXIT_DATA)
@@ -1486,6 +1503,9 @@ def execute(*, run_date: str, data_dir: Path, pack: Pack, config: dict, llm_fact
             if earlier != run_date and not con.execute("SELECT 1 FROM runs WHERE run_date=? AND status='completed'", (earlier,)).fetchone():
                 run.flag("run", f"the run for {earlier} stopped and no run for that date completed since; that day's data (sold {pack.noun}s, replies, new {pack.noun}s) may never have been processed")
                 run.decide("run", "flag", f"an earlier run ({earlier}) stopped and was not repeated; flagged so its data is checked")
+        if via_mcp:
+            read = [files[n] for n in ("feed", "watch_list", "unsubscribe_log", "replies") if loaded.get(n) is not None]
+            run.decide("data", "note", f"data files read through the MCP server stockbot-data (tool read_data): {', '.join(read)}")
         if watch_rows is None:
             run.decide("data", "note", f"no {files['watch_list']} in this run: the watch list in memory is unchanged")
         if unsub_rows is None:

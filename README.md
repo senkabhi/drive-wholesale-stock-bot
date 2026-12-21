@@ -18,7 +18,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
-uv run pytest               # 397 tests, no key or network needed
+uv run pytest               # 409 tests, no key or network needed
 scripts/three_runs.sh       # the three hand-back runs, results in runs/
 ```
 
@@ -103,7 +103,7 @@ No role is given tools. Each can only return JSON, which code then checks.
 | R7 Skill | `skills/drive-wholesale/SKILL.md` |
 | B2 run log | `out/run_log.jsonl` and the report: counts, tokens and cost per role and per run |
 | B3 schedule | See "Schedule" below |
-| B1 MCP server | Not built. See "Not finished" |
+| B1 MCP server | `stockbot/mcp_server.py`: the pipeline reads its data files through it. See "MCP server" below |
 
 ## Edge cases in the brief's data
 
@@ -217,6 +217,25 @@ Then rewrite `SKILL.md` for the business. Run it once with `STOCKBOT_FAKE_LLM=1`
 
 **When a rule changes between runs.** Edit `rules.yaml` and run again; a file that cannot work (a business line too long for a channel, a missing category, a mistyped limit) stops the run with a clear message. Drafts written before the change are checked against the rules as they are now, at the start of the next run and again at publish: a draft that no longer fits (channel limit, removed channel, business line, photo minimum, newly banned wording) is withdrawn with the reason and written again under the new rules, including one that a person had already approved. Ads that are already live are not rewritten; that needs a new version through the queue.
 
+## MCP server
+
+`stockbot/mcp_server.py` is a small stdio MCP server over the bot's data files and memory.
+
+| Tool | What it does |
+|---|---|
+| `read_data` | Reads one of the day's files (`feed`, `watch_list`, `unsubscribe_log`, `replies`) strictly, with the columns the business pack expects. Only those four files, only inside the data folder it was started with |
+| `log_contact` | Records that a person was contacted about a car outside the bot (a phone call, a visit), so the bot never emails them about that car |
+| `create_handoff` | Puts a note in front of Shane; it shows in `bot handoffs` until resolved |
+| `list_handoffs` | The hand-offs and flags that are open |
+
+**The pipeline uses it.** Every run starts the server as a child process and reads the four data files through `read_data` (`mcp_data: true` in `config.yaml`); each report has a line saying so. The fail-safe is the same through the server: a missing or unreadable feed, or a server that does not start or answer, stops the run before memory is opened and before any model call, with an alert and exit code 2. The server process is started without the API key, because it only reads files.
+
+No tool sends or publishes anything, and every value a tool returns is data from outside. To use the write tools from Claude Code or Claude Desktop, add the server to its MCP settings:
+
+```json
+{"mcpServers": {"stockbot": {"command": "uv", "args": ["run", "python", "-m", "stockbot.mcp_server", "--pack", "skills/drive-wholesale", "--state", "state/bot.db", "--data-root", "data"]}}}
+```
+
 ## Schedule
 
 The cycle is one command, so any scheduler works. A cron line for 6:30 am Brisbane, Monday to Saturday:
@@ -230,7 +249,7 @@ A non-zero exit code is the signal to alert on. Approval and publishing stay man
 
 ## Not finished
 
-- **B1, the MCP server**, is not built. The natural shape is a small stdio server exposing `read_feed`, `log_contact` and `create_handoff` over the same SQLite file.
+- The pipeline uses the MCP server for reading data only. `log_contact` and `create_handoff` are there for a person's own Claude session; the pipeline writes its own contacts and hand-offs inside the run's single transaction, so a run is still all or nothing.
 - A stopped run records opt-outs and sold-car take-downs only. A car that went to deposit, a new car or a reply that needs a person waits until that day's run is repeated; publishing is blocked in the meantime, and the next run flags a stopped day that was skipped.
 - A reply cannot be authenticated beyond the `reply_to` value the data gives.
 - A draft rewritten because the rules changed is written as a plain listing: a price-drop draft loses its "was $X" line. Live ads are not rewritten after a rule change.
