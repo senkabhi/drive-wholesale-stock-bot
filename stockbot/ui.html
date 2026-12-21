@@ -204,6 +204,44 @@ input::placeholder { color: var(--ink-3); }
 .note { font-size: 13px; color: var(--ink-3); overflow-wrap: anywhere; margin-top: 6px; }
 .note.gap { margin-bottom: 12px; }
 
+/* Thumbnails and previews */
+.shot { position: relative; overflow: hidden; background: linear-gradient(135deg, #eef2fb, #e3e9f6); display: grid; place-items: center; }
+.shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shot svg { width: 34%; max-width: 96px; fill: none; stroke: #9aa8c7; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.shot .count { position: absolute; right: 10px; bottom: 10px; padding: 3px 9px; border-radius: 999px; background: rgba(17, 25, 48, .78); color: #fff; font-size: 12px; font-weight: 550; }
+.shot.thumb { flex: none; width: 64px; height: 48px; border-radius: 9px; }
+.shot.thumb svg { width: 46%; }
+.shot.wide { aspect-ratio: 4 / 3; } .shot.square { aspect-ratio: 1; } .shot.banner { aspect-ratio: 1.91; }
+.face { flex: none; width: 48px; height: 48px; margin: 0 8px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 15px; font-weight: 650; color: #5a3ea6; background: #f0ebfb; }
+.pv-wrap { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 28px; align-items: start; }
+.pv { border: 1px solid var(--line-2); border-radius: 14px; overflow: hidden; background: var(--surface); box-shadow: 0 6px 22px rgba(16, 24, 40, .08); }
+.pv.mail { grid-column: 1 / -1; max-width: 640px; }
+.pv-wrap:has(.pv.mail) { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.pv-body { padding: 14px 16px 16px; }
+.pv-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 14.5px/1.55 var(--sans); color: var(--ink); max-height: 320px; overflow: auto; }
+.pv-text + .pv-text { margin-top: 8px; }
+.pv-text .hash { color: var(--blue-deep); }
+.pv .price { display: block; font-size: 21px; font-weight: 700; letter-spacing: -0.01em; }
+.pv-title { font-size: 16px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.pv-meta { font-size: 13px; color: var(--ink-3); margin-top: 2px; }
+.pv-cap { font-size: 12px; font-weight: 600; color: var(--ink-3); margin: 12px 0 4px; }
+.pv-side .pv-cap { margin-top: 0; }
+.pv-who { display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
+.pv-who i { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 12px; font-weight: 700; color: #fff; background: linear-gradient(145deg, #4361ee, #16255f); }
+.pv-who b { display: block; font-size: 14px; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+.pv-who span { display: block; font-size: 12px; color: var(--ink-3); }
+.pv.ad .pv-body { padding: 0 14px 12px; }
+.pv-bar { padding: 11px 14px 13px; background: var(--paper); border-top: 1px solid var(--line); }
+.pv-bar span { display: block; font-size: 11.5px; color: var(--ink-3); text-transform: uppercase; letter-spacing: .04em; }
+.pv-bar b { display: block; font-size: 15.5px; font-weight: 650; overflow-wrap: anywhere; }
+.pv-head { margin: 0; padding: 14px 18px; display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 5px 10px; border-bottom: 1px solid var(--line); background: var(--paper); font-size: 13.5px; }
+.pv-head dt { color: var(--ink-3); } .pv-head dd { margin: 0; overflow-wrap: anywhere; } .pv-head dd.subj { font-weight: 650; font-size: 15px; color: var(--ink); }
+.pv.mail .pv-text { padding: 18px; max-height: 420px; }
+.limits { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.limits .near { color: var(--ink); font-weight: 600; } .limits .over { color: var(--bad); font-weight: 600; }
+.pv-wrap:has(.pv.mail) .limits { flex-direction: row; gap: 18px; flex-wrap: wrap; }
+.pv-note { font-size: 12.5px; color: var(--ink-3); margin-top: 12px; line-height: 1.45; }
+
 .empty { padding: 64px 24px; text-align: center; color: var(--ink-2); margin-top: 20px; }
 .empty h3 { font-size: 17px; font-weight: 650; margin-bottom: 4px; color: var(--ink); }
 .empty p { max-width: 520px; margin: 0 auto; }
@@ -230,7 +268,7 @@ td.a.ok { color: var(--ok); } td.a.warn { color: var(--blue-deep); } td.a.quiet 
   .shell { grid-template-columns: minmax(0, 1fr); } .side { position: static; height: auto; } .side .fine { margin-top: 16px; }
   .main { padding: 18px 16px 80px; } .head { flex-wrap: wrap; } .hero { padding: 18px; }
   .item-head { flex-wrap: wrap; padding: 6px 14px 12px 6px; } .toggle { flex-basis: 100%; } .item-head > .pill { margin-left: 37px; }
-  .drafts { padding: 0 16px 20px; } .copy { padding: 0 14px; } td.s { white-space: normal; } td, th { padding-left: 12px; padding-right: 12px; }
+  .drafts { padding: 0 16px 20px; } .copy { padding: 0 14px; } .pv-wrap { grid-template-columns: minmax(0, 1fr); gap: 14px; } .shot.thumb { width: 52px; height: 40px; } td.s { white-space: normal; } td, th { padding-left: 12px; padding-right: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 </style>
@@ -267,6 +305,7 @@ function readLocal(key) { try { return localStorage.getItem(key) || ""; } catch 
 function dropLocal(key) { try { localStorage.removeItem(key); } catch (e) { storageOk = false; } }
 function keepLocal(key, value) { try { localStorage.setItem(key, value); } catch (e) { storageOk = false; if (!keepLocal.warned) { keepLocal.warned = true; toast("This browser is not keeping the demo between page loads (storage is blocked or full). It works until you reload.", true); } } }
 const CHECKS = { feed_text_suspicious: "The feed text for this car looked like an instruction to the bot. It was ignored. Read this draft before approving.",
+                 condition_not_in_copy: "The feed mentions a defect or condition that this draft leaves out. Decide what buyers are told before approving.",
                  unverified_wording: "The checks could not verify some of this wording. Read it before approving." };
 const STATUS = { pending: "Waiting", approved: "Approved", published: "Published", withdrawn: "Withdrawn", rejected: "Rejected" };
 
@@ -488,12 +527,64 @@ async function saveEdit(q) {
   } catch (e) { if (e === STALE) return; editError = "The desk is not answering."; }
   busy = false; await load(true);
 }
+/* Previews: how a draft would read where it is going. Every word comes from the draft or the feed row; the frame
+   around it is illustrative, and a photo, where the pack has one, is a stand-in for the photos the feed counts. */
+const SVG = "http://www.w3.org/2000/svg";
+function glyph() {
+  const g = document.createElementNS(SVG, "svg"); g.setAttribute("viewBox", "0 0 48 36"); g.setAttribute("aria-hidden", "true");
+  [["rect", { x: 3, y: 3, width: 42, height: 30, rx: 4 }], ["circle", { cx: 15, cy: 13, r: 3.5 }], ["path", { d: "M5 29l11-11 7 7 8-9 12 13" }]].forEach(([tag, attrs]) => {
+    const n = document.createElementNS(SVG, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); g.appendChild(n); });
+  return g;
+}
+function shot(it, cls, count) {
+  const box = el("div", "shot" + (cls ? " " + cls : ""));
+  if (it && it.photo) {
+    const img = el("img", "", null, { src: HOSTED ? "/api/index?photo=" + encodeURIComponent(it.photo.split("/").pop()) : it.photo, alt: "Sample photo for " + (it.title || "this listing"), loading: "lazy", decoding: "async" });
+    img.addEventListener("error", () => { img.replaceWith(glyph()); box.classList.add("none"); });
+    box.appendChild(img);
+  } else { box.classList.add("none"); box.appendChild(glyph()); }
+  if (count && it && it.photos) box.appendChild(el("span", "count", plural(Number(it.photos) || it.photos, "photo") + " in the feed"));
+  return box;
+}
+function initials(name) { const w = String(name || "?").trim().split(/\s+/); return ((w[0] || "?")[0] + (w[1] ? w[1][0] : "")).toUpperCase(); }
+function tagged(text) {  // a caption with its hashtags picked out
+  const pre = el("pre", "pv-text");
+  String(text).split(/(#\w+)/).forEach(part => pre.appendChild(/^#\w+$/.test(part) ? el("span", "hash", part) : document.createTextNode(part)));
+  return pre;
+}
+function preview(q) {
+  const it = q.items[0] || {}, names = q.fields.map(f => f.name), F = n => (q.fields.find(f => f.name === n) || { text: "" }).text;
+  const kind = q.kind === "email" ? "mail" : names.includes("caption") ? "social" : names.includes("headline") ? "ad" : names.includes("title") ? "listing" : "plain";
+  const frame = el("div", "pv " + kind), who = () => add(el("div", "pv-who"), el("i", "", initials(S.business), { "aria-hidden": "true" }),
+    add(el("div"), el("b", "", kind === "social" ? S.handle : S.business), el("span", "", kind === "ad" ? "Sponsored" : "")));
+  if (kind === "mail") {
+    const rows = [["From", S.business], ["To", (q.name ? q.name + " " : "") + "<" + q.recipient + ">"], ["Subject", F("subject")]];
+    const head = el("dl", "pv-head"); rows.forEach(([k, v]) => add(head, el("dt", "", k), el("dd", k === "Subject" ? "subj" : "", v)));
+    add(frame, head, el("pre", "pv-text", F("body")));
+  } else if (kind === "listing") {
+    const rest = q.fields.filter(f => f.name !== "title");
+    add(frame, shot(it, "wide", true), add(el("div", "pv-body"), el("b", "price", it.price || ""), el("div", "pv-title", F("title")),
+      it.facts && it.facts.length ? el("div", "pv-meta", it.facts.join(" \u00b7 ")) : null, el("div", "pv-cap", "Description"), ...rest.map(f => el("pre", "pv-text", f.text))));
+  } else if (kind === "social") {
+    add(frame, who(), shot(it, "square", true), add(el("div", "pv-body"), tagged(F("caption")), ...q.fields.filter(f => f.name !== "caption").map(f => el("pre", "pv-text", f.text))));
+  } else if (kind === "ad") {
+    const rest = q.fields.filter(f => f.name !== "headline");
+    add(frame, who(), add(el("div", "pv-body"), ...rest.map(f => el("pre", "pv-text", f.text))), shot(it, "banner", true), add(el("div", "pv-bar"), el("span", "", S.business), el("b", "", F("headline"))));
+  } else {
+    add(frame, q.kind === "ad" ? shot(it, "wide", true) : null, add(el("div", "pv-body"), ...q.fields.map(f => add(el("div"), el("div", "pv-cap", cap(words(f.name))), el("pre", "pv-text", f.text)))));
+  }
+  const limits = el("div", "limits");
+  q.fields.forEach(f => { if (f.limit) limits.appendChild(el("span", f.text.length > f.limit ? "over" : f.text.length > f.limit * 0.9 ? "near" : "", cap(words(f.name)) + " " + f.text.length + " of " + f.limit)); });
+  const note = q.kind === "ad" ? (it.photo ? "Sample photo. " : "") + "The frame is illustrative: only the words are the draft." : "";
+  return add(el("div", "pv-wrap"), frame, add(el("div", "pv-side"), el("div", "pv-cap", (q.label || (q.kind === "email" ? "Email" : "Draft")) + " preview"), limits, note ? el("p", "pv-note", note) : null));
+}
 function draft(q) {
   const box = el("div", "d"), isEdit = editing === q.id, copy = el("div", "copy" + (isEdit ? " editing" : ""));
   q.flags.forEach(f => box.appendChild(el("div", "check", CHECKS[f] || "Check before approving: " + words(f) + ".")));
   box.appendChild(el("p", "why", "Why: " + q.reason));
-  if (q.kind === "email") copy.appendChild(el("div", "to", "To " + (q.name ? q.name + ", " : "") + q.recipient));
-  q.fields.forEach(f => {
+  const shown = !isEdit && (q.kind === "ad" || q.kind === "email");
+  if (q.kind === "email" && !shown) copy.appendChild(el("div", "to", "To " + (q.name ? q.name + ", " : "") + q.recipient));
+  (shown ? [] : q.fields).forEach(f => {
     // In an email only the opening is a person's to change: the list with prices and the closing lines are code's.
     const locked = isEdit && q.kind === "email" && f.name === "body" && q.locked && f.text.endsWith(q.locked) ? q.locked : "";
     const label = locked ? "Opening" : cap(words(f.name)), fid = "f" + q.id + "-" + f.name, lab = el("label", "", null, isEdit ? { for: fid } : {}), now = isEdit && editValues[f.name] !== undefined ? editValues[f.name] : f.text;
@@ -512,7 +603,7 @@ function draft(q) {
     } else row.appendChild(el("pre", "", f.text));
     copy.appendChild(row);
   });
-  box.appendChild(copy);
+  box.appendChild(shown ? preview(q) : copy);
   if (q.note) box.appendChild(el("div", "note", "Note: " + q.note));
   const acts = el("div", "acts");
   if (isEdit) {
@@ -547,6 +638,7 @@ function item(list) {
   const line = first.kind === "email" ? "About " + first.items.map(i => i.title || i.id).join(" and ") : cap(first.reason);
   const [badge, tone] = down ? ["Take-down", "down"] : first.kind === "email" ? ["Email", "mail"] : /^price dropped/i.test(first.reason) ? ["Price drop", "drop"] : /^new/i.test(first.reason) ? ["New", "new"] : ["Update", "new"];
   const toggle = el("button", "toggle", null, { type: "button", "aria-expanded": String(open), "data-k": "row-" + key });
+  toggle.appendChild(first.kind === "email" ? el("i", "face", initials(first.name || first.recipient), { "aria-hidden": "true" }) : shot(first.items[0], "thumb"));
   toggle.appendChild(add(el("div"), el("b", "", title), el("span", "", line)));
   toggle.addEventListener("click", () => {
     if (open) { if (list.some(q => q.id === editing || q.id === rejecting)) { if (guard()) return; stopEditing(); rejecting = null; } openItems.delete(key); } else openItems.add(key);

@@ -12,7 +12,10 @@ csv.field_size_limit(50_000_000)  # one oversized cell is cut to MAX_FIELD, it d
 BLANK_LOOKALIKES = "\u2800\u3164\u115f\u1160\uffa0\u034f"  # render as nothing or as a space, used to hide words
 
 
-def clean_value(value: str, keep_newlines: bool = False) -> str:
+ROW_CUT = "_row_cut"          # what was cut off a 'message' cell longer than MAX_FIELD: read for opt-out wording, never shown
+
+
+def clean_value(value: str, keep_newlines: bool = False, limit: int = MAX_FIELD) -> str:
     """Normalises text from outside: look-alike characters folded, invisible and control characters removed."""
     text = unicodedata.normalize("NFKC", value or "")
     out = []
@@ -28,7 +31,7 @@ def clean_value(value: str, keep_newlines: bool = False) -> str:
             out.append(ch)
     text = "".join(out)
     text = re.sub(r"[ \t]+", " ", text) if keep_newlines else re.sub(r"\s+", " ", text)
-    return text.strip()[:MAX_FIELD]
+    return text.strip()[:limit]
 
 
 class FeedError(Exception):
@@ -45,8 +48,8 @@ def read_csv(path: Path, required: list[str] | None = None, rename: dict | None 
     rename = {clean_value(str(k)): str(v) for k, v in (rename or {}).items()}
     with path.open(encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle, strict=True)
-        if reader.fieldnames is None:
-            return []
+        if reader.fieldnames is None:  # zero bytes: a truncated export, not "no rows"
+            raise csv.Error("the file is empty: it has no header line")
         names = [rename.get(n, n) for n in (clean_value(n or "") for n in reader.fieldnames)]
         repeated = sorted({n for n in names if n and names.count(n) > 1})
         if repeated:
@@ -59,6 +62,8 @@ def read_csv(path: Path, required: list[str] | None = None, rename: dict | None 
             row = {rename.get(clean_value(k), clean_value(k)): clean_value(v if isinstance(v, str) else "") for k, v in raw.items() if k is not None}
             if not any(row.values()):
                 continue
+            if isinstance(raw.get("message"), str) and len(raw["message"]) > MAX_FIELD:
+                row[ROW_CUT] = clean_value(raw["message"], limit=200_000)[MAX_FIELD:]
             if None in raw:
                 row[ROW_EXTRA] = ",".join(clean_value(v if isinstance(v, str) else "") for v in raw[None])  # what an unquoted comma cut off
                 row[ROW_PROBLEM] = "the row has more cells than the header, so its columns cannot be trusted"
@@ -103,6 +108,8 @@ def parse_price(raw: str, poa_token: str) -> tuple[str, int | None]:
         return "missing", None
     if text.upper() == poa_token.upper():
         return "poa", None
+    if "," in text and not re.fullmatch(r"\$?\s*\d{1,3}(,\d{3})+(\.\d{1,2})?", text):  # "16,88" is a slip, not $1,688
+        return "invalid", None
     cleaned = text.replace("$", "").replace(",", "").replace(" ", "")
     cleaned = re.sub(r"\.0+$", "", cleaned)
     if cleaned.isascii() and cleaned.isdigit() and 0 < int(cleaned) < 100_000_000:

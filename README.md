@@ -18,7 +18,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
-uv run pytest               # 436 tests, no key or network needed
+uv run pytest               # 476 tests, no key or network needed
 scripts/three_runs.sh       # the three hand-back runs, results in runs/
 ```
 
@@ -53,7 +53,7 @@ Exit codes: `0` done, `2` a data file is missing or unreadable (nothing drafted)
 | 2 | Day 2, 2026-12-22, with the changes, the new watcher and the replies | 10609 taken down, 10636 re-advertised at $19,480, 10710 advertised, 1 email, 1 opt-out, 2 hand-offs |
 | 3 | Day 2 again with `stock_feed.csv` removed | exit code 2, an alert file, no model call, memory byte-identical |
 
-The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.26 for Run 1, 11 calls and US$0.09 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
+The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.27 for Run 1, 11 calls and US$0.09 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
 
 ## How it is built
 
@@ -150,6 +150,23 @@ No role is given tools. Each can only return JSON, which code then checks.
 | Runs | The same inputs twice do nothing. A run for an earlier date than the last one is refused. Two runs at once: the second stops with an alert |
 | Publishing | A crash between memory and the outbox file is repaired on the next publish. A moved outbox file is never replayed. A second memory file writing to the same outbox does not collide. An email is not published when its car has no ads live or waiting, and it is kept back while those ads still wait for a decision. A record cut short by a crash is set aside (`outbox.torn`) and written again |
 
+### Traps the brief did not plant
+
+`tests/test_traps.py` covers a second round, found by running hostile data through the real model and by two independent test passes:
+
+| Area | What happens |
+|---|---|
+| Defects | A description that mentions damage, a write-off, a fault or "as is" either reaches the copy or every draft for that car carries the flag `condition_not_in_copy`, so a plain `approve --all` leaves it for a person. Description text the copy does not use is named in a reason line. Text in another language is never turned into a claim |
+| Opt-outs | An opt-out behind the 200-reply cap still counts in that run. Stop wording past the cut of a very long message holds the address. An opt-out follows the watch id to a new address. A stop request in another language, or mixed with a question, holds the address for Shane instead of guessing. An empty unsubscribe log stops the run |
+| Consent | Two rows for one watch id that disagree on opt-in: nobody is emailed. Watch ids that differ only by case are two people. A name holding markup or a link is never greeted |
+| Budgets | "Hatchback under $15k" in the wants text is a ceiling too: the lower of that and `max_price` wins |
+| Feed conflicts | When two rows disagree, the one that takes the car off sale wins. A row too broken to read that says "sold" still takes the ads down. An event the rules do not list is flagged, not ignored. A stock number reused for a different car takes the old ads down and drafts the new car. The same car under a second number is flagged |
+| Prices | A price outside `advertise.min_price` to `max_price` ($1 or $99,999,999) is never advertised. `16,88` is not read as $1,688. A price rise, or price on application becoming a price, on a live ad queues corrected drafts; the live ads stay up until those are approved. A rise too large to believe is flagged and nothing is drafted at it |
+| Car names | "Like New", "5yr Wty", "Hurry Last One", "RWC Rego" or a spelled-out phone number in a make, model or variant: flagged, not advertised |
+| Approvals file | A file with a column named twice, an unclosed quote, or one id both approved and rejected decides nothing for those lines |
+| Rules changed | Live ads that no longer fit the rules (a new licence line, a banned word, a removed channel) are named once for Shane and never changed by the run. A raised photo minimum flags the car instead of redrafting it for ever. A raised drop threshold withdraws a waiting price-drop draft. Copy that kept failing the old rules gets a fresh start |
+| Two businesses | A memory file belongs to one business: another pack pointed at it stops with an alert |
+
 ## Security
 
 The threat model: any text field in the data can be hostile, and any model can be talked into returning anything its schema allows. So the model is never the control.
@@ -215,7 +232,7 @@ To point the bot at a new business, copy a pack folder and change, in this order
 
 Then rewrite `SKILL.md` for the business. Run it once with `STOCKBOT_FAKE_LLM=1` first: that checks the pack, the files and every rule in code in a few seconds and costs nothing.
 
-**When a rule changes between runs.** Edit `rules.yaml` and run again; a file that cannot work (a business line too long for a channel, a missing category, a mistyped limit) stops the run with a clear message. Drafts written before the change are checked against the rules as they are now, at the start of the next run and again at publish: a draft that no longer fits (channel limit, removed channel, business line, photo minimum, newly banned wording) is withdrawn with the reason and written again under the new rules, including one that a person had already approved. Ads that are already live are not rewritten; that needs a new version through the queue.
+**When a rule changes between runs.** Edit `rules.yaml` and run again. A file that cannot work stops the run with a message that names the rule: a number written as text, a mistyped key (`min_photo`: "did you mean advertise.min_photos?"), a key written twice, a list written as one word, a pattern that does not compile, an event listed as both sold and new, a business line too long for a channel, or a `SKILL.md` that is empty or written for another business. `min_price_drop` takes dollars (`500`) or a share of the old price (`"5%"`). A feed with no photo count: leave `feed.photos` out and set `min_photos: 0`. Each business needs its own `--state` and `--out`; those options are accepted before or after the command. Drafts written before the change are checked against the rules as they are now, at the start of the next run and again at publish: a draft that no longer fits (channel limit, removed channel, business line, photo minimum, newly banned wording) is withdrawn with the reason and written again under the new rules, including one that a person had already approved. Ads that are already live are not rewritten; that needs a new version through the queue.
 
 ## Approval desk (optional web page)
 
@@ -281,11 +298,18 @@ CRON_TZ=Australia/Brisbane
 
 A non-zero exit code is the signal to alert on. Approval and publishing stay manual on purpose.
 
+**Previews.** The approval desk shows each draft the way its channel would (a Marketplace listing, an Instagram post, a Meta ad, an email). The frame is illustrative; only the words are the draft. A photo appears only when the pack holds `photos/<stock number>.jpg`; the feed carries a photo count, not the photos, so the sample data shows placeholders.
+
 ## Not finished
 
 - The pipeline uses the MCP server for reading data only. `log_contact` and `create_handoff` are there for a person's own Claude session; the pipeline writes its own contacts and hand-offs inside the run's single transaction, so a run is still all or nothing.
 - A stopped run records opt-outs and sold-car take-downs only. A car that went to deposit, a new car or a reply that needs a person waits until that day's run is repeated; publishing is blocked in the meantime, and the next run flags a stopped day that was skipped.
 - A reply cannot be authenticated beyond the `reply_to` value the data gives.
+- The defect check works from a word list in `rules.yaml` (`feed.disclosure_words`): a defect described in words outside it is not flagged. Feed-stated history claims ("one owner") are advertised as the feed gives them; the bot cannot verify them.
+- The watch list is read as additions and changes: a person missing from today's file stays on it. Removing someone needs the unsubscribe log or an opt-in of N.
+- Year and odometer values are checked for shape, not for plausibility (a 1900 model year passes).
+- A feed with thousands of broken rows raises one flag per row.
+- Not expressible in `rules.yaml` yet: a price range per item, more than one email per person per run, taking back an approval.
 - A draft rewritten because the rules changed is written as a plain listing: a price-drop draft loses its "was $X" line. Live ads are not rewritten after a rule change.
 - Claude calls run one after another: the three runs take about two and a half minutes. Drafting cars in parallel would cut that.
 - After a partial approval (two of three channels approved), a later correction or small price change withdraws the third draft and does not write it again; the withdrawal has a reason line, and the channel comes back when the car is next re-advertised.

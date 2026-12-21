@@ -1,0 +1,248 @@
+"""Traps the brief did not plant: awkward opt-outs, feeds that contradict themselves, prices that drift under live ads,
+rules changed between runs, and a second business pointed at the first one's memory."""
+import pytest
+import yaml
+
+from stockbot import queue_ops
+from stockbot.pack import ConfigError
+
+from test_edge_cases import WATCH, car, feed, go, live
+
+AMY = "W-1,Amy C.,amy.c@example.com,Mazda CX-5,30000,Y"
+OTHER = "20002,new,2019,Kia,Sportage,S,61000,18990,,14,available,Two keys."
+
+
+def replies(bot, day, lines):
+    (bot.data / day / "replies.csv").write_text("reply_to,channel,received_at,message\n" + "\n".join(lines) + "\n")
+
+
+def opted_out(bot):
+    return [r["email"] for r in bot.rows("SELECT email FROM suppression ORDER BY email")]
+
+
+def flags(bot, ref=None):
+    return [r["summary"] for r in bot.rows("SELECT summary FROM handoffs WHERE kind='flag' ORDER BY id") if ref is None or ref in r["summary"]]
+
+
+# ------------------------------------------------------------------ opt-outs and consent
+
+def test_an_opt_out_behind_the_reply_cap_still_counts_in_that_run(bot):
+    go(bot, "2026-12-21", [car(20000)], watch=AMY + "\nW-2,Ben D.,ben.d@example.com,Kia Sportage,30000,Y")
+    feed(bot, "d22", [OTHER.replace("Kia,Sportage", "Mazda,CX-5")])
+    replies(bot, "d22", [f"W-2,email,2026-12-21T10:{i % 60:02d}+10:00,Question {i}?" for i in range(200)] + ["W-1,email,2026-12-21T19:00+10:00,Unsubscribe"])
+    assert bot.run("2026-12-22", "d22") == 0
+    assert "amy.c@example.com" in opted_out(bot) and not bot.rows("SELECT 1 FROM queue WHERE kind='email' AND recipient='amy.c@example.com' AND status='pending'")
+
+
+def test_an_empty_unsubscribe_log_stops_the_run(bot):
+    feed(bot, "d21", [car(20000)], watch=AMY)
+    (bot.data / "d21" / "unsubscribe_log.csv").write_text("")
+    assert bot.run("2026-12-21", "d21") == 2 and not bot.rows("SELECT 1 FROM queue")
+
+
+def test_stop_wording_past_the_cut_of_a_long_message_holds_the_address(bot):
+    go(bot, "2026-12-21", [car(20000)], watch=AMY)
+    feed(bot, "d22", [OTHER.replace("Kia,Sportage", "Mazda,CX-5")])
+    replies(bot, "d22", ['W-1,email,2026-12-21T19:00+10:00,"' + "I have a question about the car. " * 70 + ' Actually no. UNSUBSCRIBE."'])
+    bot.run("2026-12-22", "d22")
+    hand = bot.rows("SELECT category, summary FROM handoffs WHERE kind='reply'")[0]
+    assert hand["category"] == "possible_unsubscribe" and "was cut" in hand["summary"]
+    assert not bot.rows("SELECT 1 FROM queue WHERE kind='email' AND run_id=2")
+
+
+def test_watch_ids_that_differ_only_by_case_are_two_people(bot):
+    go(bot, "2026-12-21", [car(20000)], watch=AMY + "\nw-1,Wil W.,wil@example.com,Mazda CX-5,30000,Y")
+    feed(bot, "d22", [OTHER])
+    replies(bot, "d22", ["w-1,email,2026-12-21T19:00+10:00,Unsubscribe"])
+    bot.run("2026-12-22", "d22")
+    assert opted_out(bot) == ["wil@example.com"]
+
+
+def test_an_opt_out_follows_the_watch_id_to_a_new_address(bot):
+    go(bot, "2026-12-21", [car(20000)], watch=AMY)
+    feed(bot, "d22", [OTHER])
+    replies(bot, "d22", ["W-1,email,2026-12-21T19:00+10:00,Unsubscribe"])
+    bot.run("2026-12-22", "d22")
+    go(bot, "2026-12-23", ["20003,new,2021,Mazda,CX-5,Touring,40000,24000,,12,available,Two keys."], watch=AMY.replace("amy.c@", "amy.new@"))
+    assert opted_out(bot) == ["amy.c@example.com", "amy.new@example.com"] and not [o for o in bot.outbox() if o.get("to") == "amy.new@example.com"]
+
+
+def test_more_ways_to_say_stop_hold_or_opt_out(bot):
+    go(bot, "2026-12-21", [car(20000)], watch=AMY)
+    said = ["pls dont email again", "Opt me out", "Un-subscribe", "unsubcribe", "Cancel my subscription", "Leave me alone", "Bitte keine E-Mails mehr senden."]
+    for n, text in enumerate(said):
+        feed(bot, f"e{n}", [OTHER])
+        replies(bot, f"e{n}", [f"W-1,email,2026-12-2{n}T19:00+10:00,{text}"])
+        bot.run(f"2027-01-{n + 1:02d}", f"e{n}")
+    handed = [r["category"] for r in bot.rows("SELECT category FROM handoffs WHERE kind='reply'")]
+    assert "amy.c@example.com" in opted_out(bot) or handed.count("possible_unsubscribe") == len(said)
+    assert not [h for h in handed if h != "possible_unsubscribe"]
+
+
+def test_the_same_reply_delivered_again_in_other_casing_is_one_hand_off(bot):
+    go(bot, "2026-12-21", [car(20000)], watch=AMY)
+    for day, channel in (("d22", "email"), ("d23", "Email ")):
+        feed(bot, day, [OTHER])
+        replies(bot, day, [f"W-1,{channel},2026-12-21T19:00+10:00,Will you take $14k?"])
+        bot.run(f"2026-12-{day[1:]}", day)
+    assert len(bot.rows("SELECT 1 FROM handoffs WHERE kind='reply'")) == 1
+
+
+def test_markup_in_a_watcher_name_is_never_greeted(bot):
+    go(bot, "2026-12-21", [car(20000)], publish=False, watch="W-1,<b>Hank</b> H.,hank@example.com,Mazda CX-5,30000,Y")
+    assert not bot.rows("SELECT 1 FROM queue WHERE kind='email'") and flags(bot, "unexpected text")
+
+
+# ------------------------------------------------------------------ feeds that contradict themselves
+
+def test_the_row_that_takes_a_car_off_sale_wins_a_conflict(bot):
+    go(bot, "2026-12-21", [car(20000)])
+    go(bot, "2026-12-22", [car(20000, "update"), car(20000, "update", status="deposit")])
+    assert not live(bot) and bot.decisions("20001")[-1][0] == "takedown"
+
+
+def test_an_event_the_rules_do_not_know_is_flagged_not_ignored(bot):
+    go(bot, "2026-12-21", [car(20000)])
+    go(bot, "2026-12-22", [car(20000, "withdrawn")])
+    assert len(live(bot)) == 3 and flags(bot, "'withdrawn' is not one the rules know")
+
+
+def test_a_reused_stock_number_takes_the_old_ads_down(bot):
+    go(bot, "2026-12-21", [car(20000)])
+    go(bot, "2026-12-22", ["20001,new,2021,Toyota,Hilux,SR5,60000,45880,,20,available,Tow bar."], publish=False)
+    assert not live(bot) and len(bot.rows("SELECT 1 FROM queue WHERE status='pending' AND kind='ad'")) == 3 and flags(bot, "was advertised as")
+
+
+def test_the_same_car_under_a_second_stock_number_is_flagged(bot):
+    go(bot, "2026-12-21", [car(20000)])
+    go(bot, "2026-12-22", [car(20000).replace("20001", "20099")], publish=False)
+    assert flags(bot, "same name and details as 20001")
+
+
+def test_sold_on_first_sight_is_remembered(bot):
+    go(bot, "2026-12-21", [car(20000, "sold", status="sold")])
+    go(bot, "2026-12-22", [car(20000, "update")], publish=False)
+    assert "after being sold" in " ".join(r for _, r in bot.decisions("20001"))
+
+
+@pytest.mark.parametrize("price", ["16,88", "1", "99999999"])
+def test_a_price_that_reads_as_a_typo_is_never_advertised(bot, price):
+    go(bot, "2026-12-21", [f'20001,new,2020,Mazda,CX-5,Maxx,50000,"{price}",,12,available,Two keys.'], publish=False, watch=AMY)
+    assert not bot.rows("SELECT 1 FROM queue") and flags(bot, "cannot be advertised yet")
+
+
+@pytest.mark.parametrize("variant", ["Maxx Like New Full History", "Maxx 5yr Wty", "Maxx Hurry Last One", "Maxx (Best in QLD)", "Maxx Fully Serviced RWC Rego", "Maxx zero four one two"])
+def test_a_claim_in_the_variant_is_not_advertised(bot, variant):
+    go(bot, "2026-12-21", [car(20000).replace(",Maxx,", f",{variant},")], publish=False)
+    assert not bot.rows("SELECT 1 FROM queue") and flags(bot, "wording that ads may not use")
+
+
+def test_a_defect_the_copy_leaves_out_is_flagged_on_every_draft(bot):
+    go(bot, "2026-12-21", [car(20000).replace("Two keys.", "Minor hail damage. Two keys.")], publish=False, watch=AMY)
+    assert {r["flags"] for r in bot.rows("SELECT flags FROM queue")} == {'["condition_not_in_copy"]'} and flags(bot, "Minor hail damage")
+    assert queue_ops.pending_ids(bot.con, include_flagged=False) == []  # a plain approve-all leaves them for a person
+
+
+# ------------------------------------------------------------------ prices under live ads
+
+def test_price_on_application_becoming_a_price_queues_corrected_drafts(bot):
+    go(bot, "2026-12-21", [car("POA")])
+    go(bot, "2026-12-22", [car(20000, "price_change")], publish=False)
+    assert len(bot.rows("SELECT 1 FROM queue WHERE status='pending' AND kind='ad'")) == 3 and {a["price"] for a in live(bot)} == {"POA"}
+    bot.approve_all(); bot.publish()
+    assert {a["price"] for a in live(bot)} == {"20000"} and len(live(bot)) == 3
+
+
+def test_a_drop_threshold_can_be_a_share_of_the_price(bot):
+    bot.set_rule("advertise", "min_price_drop", "5%")
+    go(bot, "2026-12-21", [car(20000)])
+    go(bot, "2026-12-22", [car(19100, "price_change", 20000)])
+    assert {a["price"] for a in live(bot)} == {"20000"} and "under $1,000" in bot.decisions("20001")[-1][1]
+    go(bot, "2026-12-23", [car(18900, "price_change", 19100)])
+    assert {a["price"] for a in live(bot)} == {"18900"}
+
+
+# ------------------------------------------------------------------ rules changed between runs
+
+def test_a_raised_photo_minimum_flags_the_car_instead_of_redrafting_for_ever(bot):
+    go(bot, "2026-12-21", [car(20000)], publish=False)
+    bot.set_rule("advertise", "min_photos", 16)
+    for day in ("22", "23"):
+        go(bot, f"2026-12-{day}", [OTHER.replace(",14,", ",20,")], publish=False)
+    assert not bot.rows("SELECT 1 FROM queue WHERE item_ids='[\"20001\"]' AND status='pending'") and len(flags(bot, "under the current rules")) == 1
+    assert bot.rows("SELECT flagged FROM items WHERE item_id='20001'")[0]["flagged"] == 1
+
+
+def test_live_ads_that_no_longer_fit_the_rules_are_named_once(bot):
+    go(bot, "2026-12-21", [car(20000)])
+    bot.set_rule("business", "footer", "Drive Wholesale, Arundel. DL 9999999")
+    for day in ("22", "23"):
+        go(bot, f"2026-12-{day}", [car(20000, "update")], publish=False)
+    assert len(flags(bot, "no longer fit the rules")) == 1 and len(live(bot)) == 3
+
+
+def test_a_raised_threshold_withdraws_a_price_drop_that_no_longer_qualifies(bot):
+    go(bot, "2026-12-21", [car(20000)])
+    go(bot, "2026-12-22", [car(19500, "price_change", 20000)], publish=False)
+    bot.set_rule("advertise", "min_price_drop", 1000)
+    go(bot, "2026-12-23", [car(19500, "update")], publish=False)
+    assert not bot.rows("SELECT 1 FROM queue WHERE status='pending'") and {a["price"] for a in live(bot)} == {"20000"}
+
+
+@pytest.mark.parametrize("section,key,value,says", [
+    ("advertise", "min_photos", "10", "advertise.min_photos must be a whole number"),
+    ("advertise", "min_photo", 3, "did you mean advertise.min_photos"),
+    ("advertise", "statuses", "available", "advertise.statuses must be a list"),
+    ("advertise", "min_price_drop", "lots", "advertise.min_price_drop"),
+    ("email", "contact_policy", "once-ever", "per_item or once_ever"),
+    ("advertise", "sold_events", ["sold", "new"], "can only mean one thing"),
+    ("copy", "banned_patterns", ["(unclosed"], "copy.banned_patterns, entry 1"),
+])
+def test_a_wrong_rule_is_refused_by_name_before_anything_runs(bot, section, key, value, says):
+    bot.set_rule(section, key, value)
+    with pytest.raises(ConfigError, match=says.replace(".", r"\.")):
+        bot.pack
+
+
+def test_a_key_written_twice_and_another_business_skill_are_refused(bot):
+    path = bot.pack_dir / "rules.yaml"
+    path.write_text(path.read_text().replace("  min_photos:", "  min_photos: 2\n  min_photos:", 1))
+    with pytest.raises(ConfigError, match="appears twice"):
+        bot.pack
+    path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text().replace("  min_photos: 2\n", "", 1))}))
+    (bot.pack_dir / "SKILL.md").write_text("# Tidewater Caravans\n\nRules and tone for a caravan yard, long enough to pass as a skill file.\n")
+    with pytest.raises(ConfigError, match="never mentions 'Drive Wholesale'"):
+        bot.pack
+
+
+def test_one_memory_file_serves_one_business(bot):
+    go(bot, "2026-12-21", [car(20000)])
+    bot.set_rule("business", "name", "Harbour Boats")
+    bot.set_rule("business", "item_noun", "boat")
+    (bot.pack_dir / "SKILL.md").write_text((bot.pack_dir / "SKILL.md").read_text() + "\nHarbour Boats.\n")
+    assert go(bot, "2026-12-22", [OTHER], publish=False) == 2 and not bot.rows("SELECT 1 FROM items WHERE item_id='20002'")
+    bot.set_rule("business", "item_noun", "car")  # the same yard under a new name keeps its memory
+    assert go(bot, "2026-12-22", [OTHER], publish=False) == 0
+
+
+# ------------------------------------------------------------------ approvals file
+
+def test_an_approvals_file_that_contradicts_itself_decides_nothing(bot, tmp_path):
+    path = tmp_path / "a.csv"
+    path.write_text("id,id,decision\n3,1,approve\n")
+    with pytest.raises(ValueError, match="more than once"):
+        queue_ops.read_approvals_file(path)
+    path.write_text('id,decision,note\n2,approve,"oops\n3,reject,bad price\n')
+    with pytest.raises(ValueError, match="cannot be read"):
+        queue_ops.read_approvals_file(path)
+    path.write_text("id,decision\n4,approve\n4,reject\n5,approve\n")
+    decided, unread = queue_ops.read_approvals_file(path)
+    assert decided == [(5, "approved", "")] and "both approved and rejected" in unread[0]
+
+
+def test_a_budget_written_into_the_wants_text_is_a_ceiling_too(bot):
+    yes = {"match_watchers": lambda d: {"results": [{"watch_id": w["watch_id"], "item_id": i["item_id"], "match": True, "reason": "fits"} for w in d["watchers"] for i in d["items"]]}}
+    feed(bot, "d21", [car(20000)], watch="W-1,Amy C.,amy.c@example.com,Mazda CX-5 under $15k,30000,Y\nW-2,Ben D.,ben.d@example.com,Mazda CX-5 under 100 thousand km,30000,Y")
+    assert bot.run("2026-12-21", "d21", overrides=yes) == 0
+    assert [r["recipient"] for r in bot.rows("SELECT recipient FROM queue WHERE kind='email'")] == ["ben.d@example.com"]
+    assert "over the $15,000 limit" in " ".join(r for _, r in bot.decisions("W-1 Amy C."))

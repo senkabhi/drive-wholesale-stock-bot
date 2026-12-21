@@ -1,6 +1,6 @@
 Run #2 for 2026-12-22 completed.
   decisions: {'advertise': 2, 'email': 1, 'handoff': 2, 'match': 1, 'note': 2, 'skip': 5, 'takedown': 1, 'unsubscribe': 1}
   queued for approval: {'ad': 6, 'email': 1}   take-downs applied: 1   hand-offs and flags: {'reply': 2}
-  Claude: 11 calls, 24785 in / 3350 out tokens, $0.0851
+  Claude: 11 calls, 25100 in / 3475 out tokens, $0.0878
   report: runs/work/reports/run-002-2026-12-22.md
 exit code: 0

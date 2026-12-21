@@ -144,6 +144,12 @@ STANDALONE = {"no accidents", "never smoked in", "never missed a service", "noth
 ABBREVIATIONS = re.compile(r"\b(incl|excl|exp|approx|reg|inc|est|yrs?|mths?)\.", re.IGNORECASE)  # their full stop ends no sentence
 
 
+def clauses(text: str) -> list[str]:
+    """The sentences of a description, for naming what the copy leaves out."""
+    text = ABBREVIATIONS.sub(r"\1", text or "")
+    return [c.strip(" .!;") for c in re.split(r"(?<=[!;?])\s+|(?<=\.)\s+(?![a-z])|\n+", text) if _norm(c)]
+
+
 def grounded(fact: str, source: str) -> bool:
     """A fact is grounded only when it is, word for word, a whole clause or sentence of the safe source text.
 
@@ -312,7 +318,7 @@ def breaks_rules(pack: Pack, kind: str, channel: str | None, payload: dict, item
         hits = banned_hits(whole.replace(footer, " "), pack, names)
         if hits:
             return f"wording the rules do not allow: '{hits[0]}'"
-        photos = str(data.get(pack["feed"]["photos"], ""))
+        photos = str(data.get(pack["feed"]["photos"], "")) if pack["feed"]["photos"] else ""
         if photos.isdigit() and int(photos) < pack["advertise"]["min_photos"]:
             return f"{photos} photos, and the rules need at least {pack['advertise']['min_photos']}"
     elif kind == "email":

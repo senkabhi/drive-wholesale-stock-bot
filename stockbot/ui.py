@@ -7,13 +7,14 @@ is the same one. Runs are started from the command line, never from here.
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import sqlite3
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import db, queue_ops
+from . import db, queue_ops, validate
 from .ingest import clean_value
 from .pack import ConfigError, load_pack
 from .pipeline import OutboxError, blocking_alert
@@ -27,16 +28,47 @@ def page(mode: str, nonce: str, token: str) -> str:
     return PAGE.read_text(encoding="utf-8").replace("__NONCE__", nonce).replace("__TOKEN__", token).replace("__MODE__", mode)
 
 
+PHOTO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,40}\.jpg")
+
+
+def photo(pack, name: str) -> bytes | None:
+    """A sample photo for the previews, from the pack's own `photos` folder (one file per item id). The feed gives only
+    a photo count, so these are stand-ins and the page says so. Nothing is ever loaded from another site."""
+    if not PHOTO_NAME.fullmatch(name):
+        return None
+    path = pack.path / "photos" / name
+    try:
+        return path.read_bytes() if path.is_file() and path.stat().st_size <= 600_000 else None
+    except OSError:
+        return None
+
+
+def item_card(pack, row) -> dict:
+    """What the previews show about one item, straight from the feed row the bot stored: nothing here is model text."""
+    feed, data = pack["feed"], db.loads(row["data"], {})
+    price = str(row["price"] or "")
+    facts = []
+    for field, label in (feed.get("detail_labels") or {}).items():
+        value = str(data.get(field) or "").strip()
+        if value:
+            facts.append(f"{int(value):,} {label}" if value.isdigit() else f"{value} {label}")
+    has_photo = bool(PHOTO_NAME.fullmatch(f"{row['item_id']}.jpg")) and (pack.path / "photos" / f"{row['item_id']}.jpg").is_file()
+    return {"title": " ".join(str(data.get(f, "")) for f in feed["title_fields"]).strip(),
+            "price": validate.money(int(price)) if price.isdigit() else pack["advertise"]["poa_text"] if price else "",
+            "photos": str(data.get(feed.get("photos") or "", "") or ""), "facts": facts, "status": row["status"] or "",
+            "photo": f"/photos/{row['item_id']}.jpg" if has_photo else ""}
+
+
 def state(con, pack, out_dir: Path, by: str) -> dict:
     """Everything the page shows, as plain data. Text from the feed, the model or a buyer stays text: the page never
     renders it as markup."""
-    titles = {r["item_id"]: " ".join(str(db.loads(r["data"], {}).get(f, "")) for f in pack["feed"]["title_fields"]).strip()
-              for r in con.execute("SELECT item_id, data FROM items")}
+    cards = {r["item_id"]: item_card(pack, r) for r in con.execute("SELECT item_id, data, price, status FROM items")}
+    titles = {item_id: card["title"] for item_id, card in cards.items()}
     queue = []
     for row in con.execute("SELECT * FROM queue ORDER BY id DESC LIMIT 600"):
         payload, ids = db.loads(row["payload"], {}), db.loads(row["item_ids"], [])
         entry = {"id": row["id"], "run": row["run_id"], "kind": row["kind"], "channel": row["channel"], "recipient": row["recipient"],
-                 "items": [{"id": i, "title": titles.get(i, "")} for i in ids], "reason": row["reason"], "flags": db.loads(row["flags"], []),
+                 "items": [{"id": i, **cards.get(i, {"title": ""})} for i in ids], "reason": row["reason"], "flags": db.loads(row["flags"], []),
                  "status": row["status"], "note": row["note"] or "", "by": row["decided_by"] or "", "at": row["decided_at"] or ""}
         if row["kind"] == "ad":
             limits = (pack["channels"].get(row["channel"]) or {}).get("fields", {})
@@ -56,6 +88,7 @@ def state(con, pack, out_dir: Path, by: str) -> dict:
         "SELECT id, run_id, kind, ref, channel, received_at, message, category, summary, owner, status, message_from FROM handoffs ORDER BY id DESC LIMIT 300")]
     for h in handoffs:
         h["title"] = titles.get(h["ref"] or "", "")
+        h["photo"] = cards.get(h["ref"] or "", {}).get("photo", "")
     runs = []
     for row in con.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 60"):
         usage = db.loads(row["usage"], {}) or {}
@@ -66,7 +99,7 @@ def state(con, pack, out_dir: Path, by: str) -> dict:
                                    for d in con.execute("SELECT subject, action, reason FROM decisions WHERE run_id=? ORDER BY id", (row["id"],))]})
     count = lambda sql: con.execute(sql).fetchone()[0]
     return {
-        "business": pack["business"]["name"], "owner": pack.owner, "noun": pack.noun, "by": by, "footer": pack.footer,
+        "business": pack["business"]["name"], "handle": re.sub(r"[^a-z0-9]", "", pack["business"]["name"].lower()), "owner": pack.owner, "noun": pack.noun, "by": by, "footer": pack.footer,
         "blocked": blocking_alert(con, out_dir),
         "counts": {"pending": count("SELECT COUNT(*) FROM queue WHERE status='pending'"),
                    "approved": count("SELECT COUNT(*) FROM queue WHERE status='approved'"),
@@ -151,7 +184,7 @@ def make_handler(pack_dir: Path, db_path: Path, out_dir: Path, by: str, port: in
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy",
-                             f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                             f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(body)
 
@@ -183,6 +216,17 @@ def make_handler(pack_dir: Path, db_path: Path, out_dir: Path, by: str, port: in
                     return
                 nonce = secrets.token_urlsafe(16)
                 self.send(200, page("local", nonce, token).encode(), "text/html; charset=utf-8", nonce)
+            elif self.path.startswith("/photos/"):  # sample photos from the pack folder; same checks on the Host as the page
+                if not self.allowed(False):
+                    return
+                try:
+                    body = photo(load_pack(pack_dir), self.path.removeprefix("/photos/"))
+                except ConfigError:
+                    body = None
+                if body is None:
+                    self.reply(404, {"ok": False, "message": "not found"})
+                else:
+                    self.send(200, body, "image/jpeg")
             elif self.path == "/api/state":
                 if not self.allowed(True):
                     return

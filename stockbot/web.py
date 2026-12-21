@@ -22,6 +22,7 @@ import shutil
 import sys
 import tempfile
 import traceback
+import urllib.parse
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -210,7 +211,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
-                         f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                         f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(body)
 
@@ -220,6 +221,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if WATCH and self.path == "/__dev":
             self.reply(200, {"v": f"{STARTED}:{ui.PAGE.stat().st_mtime_ns}"})
+            return
+        wanted = re.search(r"[?&]photo=([^&]*)", self.path)  # on the host every request arrives at /api/index
+        if wanted or self.path.startswith("/photos/"):
+            name = urllib.parse.unquote(wanted.group(1)) if wanted else self.path.split("?")[0].removeprefix("/photos/")
+            try:
+                body = ui.photo(load_pack(ROOT / load_config()["pack"]), name)
+            except ConfigError:
+                body = None
+            if body is None:
+                self.reply(404, {"ok": False, "message": "not found"})
+            else:
+                self.send(200, body, "image/jpeg")
             return
         if self.path.split("?")[0] not in ("/", "/api/index"):
             self.reply(404, {"ok": False, "message": "not found"})

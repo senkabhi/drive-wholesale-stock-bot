@@ -73,8 +73,11 @@ def test_price_change_before_approval_rewrites_the_drafts(bot):
 
 def test_price_rise_on_a_live_ad_is_flagged(bot):
     go(bot, "2026-12-21", [car(20000)])
-    go(bot, "2026-12-22", [car(21000, "price_change", 20000)])
-    assert bot.decisions("20001")[-1][0] == "flag" and "rose" in bot.decisions("20001")[-1][1]
+    go(bot, "2026-12-22", [car(21000, "price_change", 20000)], publish=False)
+    assert bot.decisions("20001")[-1][0] == "advertise" and "rose" in " ".join(r for _, r in bot.decisions("20001"))  # corrected drafts, and a flag
+    assert {q["status"] for q in bot.rows("SELECT * FROM queue WHERE run_id=2 AND kind='ad'")} == {"pending"} and {a["price"] for a in live(bot)} == {"20000"}
+    bot.approve_all(); bot.publish()
+    assert {a["price"] for a in live(bot)} == {"21000"} and len(live(bot)) == 3
 
 
 def test_sold_then_back_in_stock(bot):
@@ -326,8 +329,10 @@ def test_odd_rows_are_flagged_not_advertised(bot, row, why):
 
 def test_malformed_row_for_a_live_car_changes_nothing(bot):
     go(bot, "2026-12-21", [car(20000)])
-    go(bot, "2026-12-22", ["20001,sold,2020,Mazda"])
+    go(bot, "2026-12-22", ["20001,update,2020,Mazda"])
     assert len(live(bot)) == 3 and bot.decisions("20001")[-1][0] == "flag"
+    go(bot, "2026-12-23", ["20001,sold,2020,Mazda"])  # the columns cannot be trusted, the word "sold" can
+    assert not live(bot) and bot.decisions("20001")[-1][0] == "takedown"
 
 
 # ------------------------------------------------------------------ replies
@@ -399,7 +404,7 @@ def test_watch_list_edge_cases(bot):
         "A-7,Flo,flo@example.com,Mazda CX-5,abc,Y",                      # unreadable budget
     ])
     go(bot, "2026-12-21", [car(20000)], publish=False, watch=watch)
-    assert [r["recipient"] for r in bot.rows("SELECT * FROM queue WHERE kind='email'")] == ["ann@example.com"]
+    assert [r["recipient"] for r in bot.rows("SELECT * FROM queue WHERE kind='email'")] == []  # two rows that disagree on consent: nobody is emailed
     assert "over the $19,999 limit" in bot.decisions("A-2 Bob")[-1][1]
     assert "consent is unclear" in bot.decisions("A-3 Cy")[-1][1]
     assert any("two different rows" in r["summary"] for r in bot.rows("SELECT * FROM handoffs"))

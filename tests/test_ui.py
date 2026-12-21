@@ -373,3 +373,24 @@ def test_fourth_round_edit_rules(desk):
     assert _try(desk, silverado, description=s.replace(footer, "This Silverado 1500 is ready to view.\n\n" + footer))["ok"]
     s2 = next(f["text"] for f in _ad(desk, "Silverado")["fields"] if f["name"] == "description")
     assert not _try(desk, _ad(desk, "Silverado"), description=s2.replace(footer, "Yours for 1500 today.\n\n" + footer))["ok"]
+
+
+def test_previews_get_feed_facts_and_photos_only_from_the_pack_folder(bot, tmp_path):
+    bot.run("2026-12-21", "day1")
+    desk = Desk(bot)
+    car = next(q for q in desk.state()["queue"] if q["kind"] == "ad" and q["items"][0]["id"] == "10628")["items"][0]
+    assert car["price"] == "$16,880" and car["photos"] == "18" and car["facts"] == ["114,888 km"] and car["photo"] == ""  # no file, no picture
+    poa = next(q for q in desk.state()["queue"] if q["kind"] == "ad" and q["items"][0]["id"] == "PROMO5")["items"][0]
+    assert poa["price"] == "Enquire for price"
+    (bot.pack_dir / "photos").mkdir()
+    (bot.pack_dir / "photos" / "10628.jpg").write_bytes(b"sample-bytes")
+    (bot.pack_dir / "secret.jpg").write_bytes(b"not for the page")
+    car = next(q for q in desk.state()["queue"] if q["kind"] == "ad" and q["items"][0]["id"] == "10628")["items"][0]
+    assert car["photo"] == "/photos/10628.jpg"
+    status, _, headers = desk.ask("/photos/10628.jpg", token=None)
+    assert status == 200 and headers["Content-Type"] == "image/jpeg" and headers["X-Content-Type-Options"] == "nosniff"
+    for name in ("../secret.jpg", "..%2Fsecret.jpg", "10628.jpg/../../secret.jpg", "rules.yaml", "nothere.jpg", ".jpg", "a" * 80 + ".jpg"):
+        assert desk.ask("/photos/" + name, token=None)[0] == 404, name
+    assert desk.ask("/photos/10628.jpg", token=None, headers={"Host": "evil.example"})[0] == 403
+    page = desk.ask("/", token=None)
+    assert "img-src 'self'" in page[2]["Content-Security-Policy"] and "http" not in re.findall(r'src="([^"]*)"', page[1]).__repr__()

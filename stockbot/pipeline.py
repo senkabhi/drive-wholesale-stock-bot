@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import db, roles, validate
-from .ingest import ROW_EXTRA, ROW_PROBLEM, FeedError, hash_inputs, parse_int, parse_price, read_feed, read_optional
+from .ingest import MAX_FIELD, ROW_CUT, ROW_EXTRA, ROW_PROBLEM, FeedError, hash_inputs, parse_int, parse_price, read_feed, read_optional
 from .llm import LLMBudget, LLMError, LLMRefusal
 from .pack import Pack
 from .validate import money
@@ -36,12 +36,16 @@ def one_line(text: str, limit: int = 240) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+NO_COUNT = 10 ** 9  # stands for the photo count where the feed has none: always enough, never printed
+
+
 class Run:
     def __init__(self, con, pack: Pack, llm, config: dict, run_id: int, run_date: str):
         self.con, self.pack, self.llm, self.config = con, pack, llm, config
         self.run_id, self.run_date = run_id, run_date
         self.auto_published: list[int] = []  # take-downs to write to the outbox after commit
         self.emails_blocked: str | None = None  # set when emailing cannot be done safely in this run
+        self.held_addresses: set = set()        # a reply that may ask to stop is waiting for the next run
         self.owed_waiting: set = set()          # owed emails that did not get a turn in this run
         self.price_held: set = set()            # cars not advertised because their price waits for a person
         self.price_settled: set = set()         # cars with a typo flag closed in this run because the feed moved on
@@ -112,6 +116,8 @@ class Run:
     # ------------------------------------------------------------ small helpers
 
     def decide(self, subject: str, action: str, reason: str) -> None:
+        if not self.pack["feed"]["photos"]:  # this business counts no photos: its reasons do not mention them
+            reason = re.sub(r"[,;]?\s*%d photos\b" % NO_COUNT, "", reason)
         self.con.execute(
             "INSERT INTO decisions(run_id, subject, action, reason) VALUES (?,?,?,?)",
             (self.run_id, subject, action, one_line(reason)),
@@ -167,10 +173,44 @@ class Run:
             payload = db.loads(row["payload"], {})
             item = self.item(payload.get("item_id")) if row["kind"] == "ad" else None
             problem = validate.breaks_rules(self.pack, row["kind"], row["channel"], payload, db.loads(item["data"], {}) if item else None)
+            if not problem and item and payload.get("trigger") == "price_drop" and str(payload.get("old_price") or "").isdigit() and str(payload.get("price") or "").isdigit():
+                drop, needed = int(payload["old_price"]) - int(payload["price"]), self.pack.drop_needed(int(payload["old_price"]))
+                if drop < needed:  # the threshold was raised after this was drafted
+                    self.withdraw(row, f"the rules changed since it was drafted: a drop of {money(drop)} is now under the {money(needed)} threshold")
+                    self.con.execute("UPDATE items SET owed=0 WHERE item_id=?", (item["item_id"],))
+                    continue
             if problem:
                 self.withdraw(row, f"the rules changed since it was drafted: {problem}")
-                if item:
+                if item and "photos, and the rules need" in problem:  # the item itself no longer qualifies: a person's call, not a redraft
+                    self.con.execute("UPDATE items SET owed=0, flagged=1 WHERE item_id=?", (item["item_id"],))
+                    self.flag(item["item_id"], f"{self.title(db.loads(item['data'], {}))}: cannot be advertised under the current rules: {problem}")
+                    self.decide(item["item_id"], "flag", f"not advertised, flagged for {self.pack.owner}: {problem}")
+                elif item:
                     self.con.execute("UPDATE items SET owed=1 WHERE item_id=?", (item["item_id"],))
+        # Ads already published under older rules are a person's call: named once per item, never changed by the run.
+        stale: dict[str, list[str]] = {}
+        channels_live: dict[str, set] = {}
+        for ad in self.con.execute("SELECT a.item_id, a.channel, q.payload FROM ads a LEFT JOIN queue q ON q.id=a.queue_id WHERE a.status='live' ORDER BY a.id").fetchall():
+            item = self.item(ad["item_id"])
+            channels_live.setdefault(ad["item_id"], set()).add(ad["channel"])
+            problem = validate.breaks_rules(self.pack, "ad", ad["channel"], db.loads(ad["payload"], {}), db.loads(item["data"], {}) if item else None) if ad["payload"] else None
+            if problem:
+                stale.setdefault(ad["item_id"], []).append(f"{ad['channel']}: {problem}")
+        for item_id, problems in stale.items():
+            item = self.item(item_id)
+            self.flag_once(item_id, f"{self.title(db.loads(item['data'], {})) if item else item_id}: {len(problems)} live ad(s) no longer fit the rules ({one_line('; '.join(problems), 200)}); take them down or re-advertise")
+        for item_id, live_on in channels_live.items():
+            missing = [c for c in self.pack["channels"] if c not in live_on]
+            item = self.item(item_id)
+            if missing and item_id not in stale and item and not item["flagged"] and not self.open_queue(item_id=item_id, kinds=("ad",)):
+                self.flag_once(item_id, f"{self.title(db.loads(item['data'], {}))}: live on {', '.join(sorted(live_on))} only; nothing is live or waiting for {', '.join(missing)}")
+
+    def flag_once(self, ref: str, summary: str) -> None:
+        """A flag for something that stays true run after run: raised one time, not again after a person has closed it."""
+        summary = one_line(summary)
+        if not self.con.execute("SELECT 1 FROM handoffs WHERE kind='flag' AND ref=? AND summary=?", (ref, summary)).fetchone():
+            self.flag(ref, summary)
+            self.decide(ref, "flag", summary)
 
     def present(self, item_id: str) -> bool:
         """The item has live ads or ad drafts waiting for a decision."""
@@ -257,8 +297,9 @@ class Run:
                 continue
             if watch_id in in_file:
                 if row != in_file[watch_id]:
-                    self.flag(one_line(watch_id, 40), f"the watch list has two different rows for {one_line(watch_id, 40)}; the first is kept, the other ignored")
-                    self.decide(one_line(watch_id, 40), "skip", "second, different row for this watch id in the same file; ignored and flagged")
+                    self.con.execute("UPDATE watchers SET opted_in=0 WHERE watch_id=?", (watch_id,))  # which row is right is a person's call
+                    self.flag(one_line(watch_id, 40), f"the watch list has two different rows for {one_line(watch_id, 40)}; not emailed until the list has one")
+                    self.decide(one_line(watch_id, 40), "skip", "two different rows for this watch id in the same file; treated as not opted in and flagged")
                 continue
             in_file[watch_id] = row
             if row.get(ROW_PROBLEM):
@@ -268,6 +309,10 @@ class Run:
             if not EMAIL.fullmatch(email):
                 email = ""
             opted = 1 if row.get("opted_in", "").upper() == str(opt_in).upper() else 0
+            before = self.con.execute("SELECT email FROM watchers WHERE watch_id=?", (watch_id,)).fetchone()
+            if before and before["email"] and email and before["email"] != email and self.suppressed(before["email"]) and not self.suppressed(email):
+                self.con.execute("INSERT INTO suppression(email, source, at) VALUES (?,?,?)", (email, f"watch id {one_line(watch_id, 40)} opted out under an earlier address", self.run_date))
+                self.decide(one_line(watch_id, 40), "suppress", f"this watch id opted out earlier under another address; the new address {email} is suppressed too")
             budget_kind, budget = parse_price(row.get("max_price", ""), "")
             max_price = budget if budget_kind == "ok" else (None if budget_kind in ("missing", "poa") else -1)  # -1: unreadable
             self.con.execute(
@@ -286,6 +331,8 @@ class Run:
         id_format = re.compile(self.pack["feed"].get("formats", {}).get(id_field, r".+"))
         adv = self.pack["advertise"]
         sold = lambda r: r.get(self.pack["feed"]["status"], "").lower() in adv["sold_statuses"] or r.get(self.pack["feed"]["event"], "").lower() in adv["sold_events"]
+        off = lambda r: sold(r) or r.get(self.pack["feed"]["status"], "").lower() not in adv["statuses"]
+        sold_words = {w.lower() for w in [*adv["sold_statuses"], *adv["sold_events"]]}
         untouched: set[str] = set()
         for row in rows:
             item_id = canonical_id(row.get(id_field, ""))
@@ -301,8 +348,15 @@ class Run:
                 self.flag("feed", f"a feed row has a stock number that is not in the expected form: '{one_line(item_id, 40)}'")
                 self.decide("feed row", "flag", f"stock number '{one_line(item_id, 40)}' is not in the expected form; row not processed")
             elif row.get(ROW_PROBLEM):
-                self.flag(item_id, f"feed row for {item_id} is malformed: {row[ROW_PROBLEM]}; nothing was changed for it")
-                self.decide(item_id, "flag", f"malformed feed row ({row[ROW_PROBLEM]}); not advertised, nothing taken down")
+                says_sold = any(str(v).strip().lower() in sold_words for k, v in row.items() if k not in (ROW_PROBLEM, ROW_EXTRA))
+                if says_sold and self.item(item_id):  # the columns cannot be trusted, the word "sold" can: down is the safe side
+                    count = self.takedown(item_id, "sold")
+                    self.con.execute("UPDATE items SET status=? WHERE item_id=?", (adv["sold_statuses"][0], item_id))
+                    self.flag(item_id, f"feed row for {item_id} is malformed ({row[ROW_PROBLEM]}) but says sold: {count} live ad(s) taken down; check the row")
+                    self.decide(item_id, "takedown" if count else "flag", f"malformed feed row that says sold: {count} live ad(s) taken down, open drafts withdrawn, flagged")
+                else:
+                    self.flag(item_id, f"feed row for {item_id} is malformed: {row[ROW_PROBLEM]}; nothing was changed for it")
+                    self.decide(item_id, "flag", f"malformed feed row ({row[ROW_PROBLEM]}); not advertised, nothing taken down")
                 untouched.add(item_id)
             elif item_id not in seen:
                 seen[item_id] = row
@@ -310,8 +364,8 @@ class Run:
                 self.decide(item_id, "skip", "duplicate row in the same feed; processed once")
             else:
                 conflicts.add(item_id)
-                if sold(row):
-                    seen[item_id] = row  # if either row says sold, sold wins: taking an ad down is the safe side
+                if sold(row) or (off(row) and not off(seen[item_id])):
+                    seen[item_id] = row  # the row that takes it off sale wins, sold first: taking an ad down is the safe side
         self.in_feed = set(seen) | untouched
         self.conflicts = conflicts
         plans = []
@@ -322,6 +376,12 @@ class Run:
                     count = self.takedown(item_id, "sold")
                     self.con.execute("UPDATE items SET status=? WHERE item_id=?", (adv["sold_statuses"][0], item_id))
                     self.decide(item_id, "takedown" if count else "flag", f"conflicting rows in the feed and one says sold: {count} live ad(s) taken down, flagged")
+                elif off(row):
+                    status = row.get(self.pack["feed"]["status"], "").lower()
+                    shown = status if re.fullmatch(r"[a-z0-9_ -]{1,30}", status) else "not a recognised status"
+                    count = self.takedown(item_id, f"status '{shown}'")
+                    self.con.execute("UPDATE items SET status=? WHERE item_id=?", (status, item_id))
+                    self.decide(item_id, "takedown" if count else "flag", f"conflicting rows in the feed and one has status '{shown}', which is never advertised: {count} live ad(s) taken down, flagged")
                 else:
                     for draft in self.open_queue(item_id=item_id):
                         self.withdraw(draft, f"the feed has conflicting rows for {item_id}")
@@ -332,6 +392,8 @@ class Run:
             if sold(row) and not self.item(item_id):
                 self.flag(item_id, f"the feed marks {item_id} as sold but no {self.pack.noun} with that stock number is on file; check for a mistyped number")
                 self.decide(item_id, "flag", "sold row for a stock number never seen before; nothing to take down, flagged")
+                self.con.execute("INSERT OR IGNORE INTO items(item_id, data, price, status, flagged, first_run, last_run) VALUES (?,?,?,?,0,?,?)",
+                                 (item_id, db.dumps(row), "", adv["sold_statuses"][0], self.run_id, self.run_id))  # so a later row is not read as brand new
                 continue
             plan = self.check_item(item_id, row)
             if plan:
@@ -349,7 +411,7 @@ class Run:
             was_kind, was = parse_price(row.get(feed["old_price"], ""), adv["price_on_application"])
             self.ok_before[item_id] = was if was_kind == "ok" else None
         self.settle_price(item_id, price if kind == "ok" else None)
-        photos = parse_int(row.get(feed["photos"], ""))
+        photos = parse_int(row.get(feed["photos"], "")) if feed["photos"] else NO_COUNT
         title = self.title(row)
         live = self.con.execute("SELECT * FROM ads WHERE item_id=? AND status='live'", (item_id,)).fetchall()
         flagged, plan = 0, None
@@ -374,6 +436,14 @@ class Run:
             for stale in self.open_queue(item_id=item_id, kinds=("takedown",)):
                 self.withdraw(stale, f"{item_id} is available again")
             problems = []
+            known_events = {"", *(e.lower() for key in ("sold_events", "price_change_events", "new_events", "known_events") for e in adv.get(key, ["new"] if key == "new_events" else []))}
+            if event not in known_events:
+                shown = event if re.fullmatch(r"[a-z0-9_ -]{1,30}", event) else "not a recognised event"
+                self.flag(item_id, f"{title}: the feed event '{shown}' is not one the rules know; it was read as no event, check whether this {self.pack.noun} is still for sale")
+                self.decide(item_id, "flag", f"feed event '{shown}' is not one the rules know; treated as no event and flagged")
+            low, high = adv.get("min_price"), adv.get("max_price")
+            if kind == "ok" and ((low is not None and price < low) or (high is not None and price > high)):
+                problems.append(f"the price {money(price)} is outside the range the rules expect ({money(low or 0)} to {money(high) if high is not None else 'no upper limit'}), so it reads as a typo")
             if photos is None:
                 problems.append("photo count is missing or not a number")
             elif photos < adv["min_photos"]:
@@ -406,6 +476,13 @@ class Run:
                 self.decide(item_id, "flag", f"not advertised, flagged for {self.pack.owner}: {text}")
             else:
                 plan = self.trigger(item_id, row, mem, event, price, photos, live)
+                if plan and not mem:
+                    same = lambda d: tuple(" ".join(re.findall(r"[a-z0-9]+", str(d.get(f) or "").lower())) for f in [*feed["title_fields"], *feed["detail_fields"]])
+                    twins = [it["item_id"] for it in self.con.execute("SELECT item_id, data FROM items WHERE item_id<>? AND status IN (%s)" % ",".join("?" * len(adv["statuses"])),
+                                                                     (item_id, *adv["statuses"])) if same(db.loads(it["data"], {})) == same(row) and self.present(it["item_id"])]
+                    if twins:
+                        self.flag(item_id, f"{title}: same name and details as {', '.join(twins[:3])}, which is already advertised; check it is not one {self.pack.noun} under two stock numbers")
+                        self.decide(item_id, "flag", f"same name and details as {', '.join(twins[:3])}, already advertised; drafted, and flagged in case it is the same {self.pack.noun}")
 
         price_text = str(price) if kind == "ok" else (adv["price_on_application"] if kind == "poa" else "")
         # The price a later drop is measured from moves only when this one is not in doubt, whatever the row's status:
@@ -431,7 +508,7 @@ class Run:
     def trigger(self, item_id, row, mem, event, price, photos, live) -> dict | None:
         """The item may be advertised. Decide whether this feed row is a reason to."""
         feed, adv = self.pack["feed"], self.pack["advertise"]
-        threshold = adv["min_price_drop"]
+        threshold = 0
         poa = adv["price_on_application"]
         current = str(price) if price is not None else poa
         price_label = money(price) if price is not None else adv["poa_text"]
@@ -489,6 +566,13 @@ class Run:
             return go({**base, "trigger": "redraft", "reason": f"the feed changed this {self.pack.noun}'s details before the first ads were approved; drafts rewritten from the current data ({price_label})"},
                       f"the feed changed this {self.pack.noun}'s details before the drafts were approved")
         if changed and live:
+            words = lambda d: set(re.findall(r"[a-z0-9]+", " ".join(str(d.get(f) or "") for f in feed["title_fields"]).lower()))
+            then, now = words(db.loads(mem["data"], {})), words(row)
+            if then and now and len(then & now) * 2 < len(then | now):  # mostly other words: another item under a reused number
+                count = self.takedown(item_id, f"the stock number now belongs to another {self.pack.noun}")
+                self.flag(item_id, f"{self.title(row)}: stock number {item_id} was advertised as {one_line(self.title(db.loads(mem['data'], {})), 60)}; those {count} live ad(s) were taken down and this {self.pack.noun} is drafted as new")
+                self.decide(item_id, "takedown", f"the stock number now names a different {self.pack.noun}: {count} live ad(s) for the old one taken down")
+                return go({**base, "trigger": "new", "reason": f"new {self.pack.noun} under a reused stock number; {photos} photos, {price_label}"}, fresh=True)
             for draft in drafts:
                 self.withdraw(draft, f"the feed changed this {self.pack.noun}'s details after the draft was written")
             drafts = []
@@ -523,12 +607,18 @@ class Run:
                     self.flag(item_id, f"{self.title(row)}: first seen as a price change with no old price, so the drop cannot be judged")
                     self.decide(item_id, "flag", "first seen as a price change without an old price; not advertised, flagged")
                 elif live and baseline_text != current:
-                    self.flag(item_id, f"{self.title(row)}: price is now {price_label} but the live ads show {money(baseline) if baseline is not None else adv['poa_text']}")
-                    self.decide(item_id, "flag", f"price changed to {price_label} with no two figures to compare; flagged because live ads show the old one")
+                    old_label = money(baseline) if baseline is not None else adv["poa_text"]
+                    if drafts and all(db.loads(d["payload"], {}).get("price") == current for d in drafts):
+                        self.decide(item_id, "skip", f"corrected drafts at {price_label} are already waiting for a decision")
+                        return None
+                    self.flag(item_id, f"{self.title(row)}: price is now {price_label} but the live ads show {old_label}; corrected drafts are in the queue")
+                    return go({**base, "trigger": "redraft", "reason": f"price changed from {old_label} to {price_label} while ads are live: corrected drafts queued, the live ads stay up until they are approved"},
+                              f"superseded by the price {price_label}")
                 else:
                     self.decide(item_id, "skip", "price change without two comparable prices; not re-advertised")
                 return None
             drop = baseline - price
+            threshold = self.pack.drop_needed(baseline)
             if drop >= threshold:
                 if drafts and all(db.loads(d["payload"], {}).get("price") == current for d in drafts):
                     self.decide(item_id, "skip", f"drafts at {money(price)} are already waiting for a decision; not drafted again")
@@ -542,9 +632,17 @@ class Run:
                 against = " against the live ad" if live else ""
                 self.decide(item_id, "skip", f"price drop of {money(drop)} ({money(baseline)} to {money(price)}){against} is under {money(threshold)}; not re-advertised")
             elif drop < 0:
-                if live:
-                    self.flag(item_id, f"{self.title(row)}: price rose from {money(baseline)} to {money(price)}; live ads still show the old price")
-                    self.decide(item_id, "flag", f"price rose by {money(-drop)}; flagged because live ads show the old price")
+                limit = adv.get("max_price_drop_percent", 100)
+                if live and limit < 100 and price * (100 - limit) > baseline * 100:  # a jump that large reads as a typo: nothing is drafted at it
+                    self.flag(item_id, f"{self.title(row)}: price rose from {money(baseline)} to {money(price)}, which is unusually large and may be a typo; live ads still show the old price")
+                    self.decide(item_id, "flag", f"price rose by {money(-drop)}, unusually large; flagged and nothing drafted at it, live ads show the old price")
+                elif live:
+                    if drafts and all(db.loads(d["payload"], {}).get("price") == current for d in drafts):
+                        self.decide(item_id, "skip", f"corrected drafts at {money(price)} are already waiting for a decision")
+                        return None
+                    self.flag(item_id, f"{self.title(row)}: price rose from {money(baseline)} to {money(price)}; live ads still show the old price, corrected drafts are in the queue")
+                    return go({**base, "trigger": "redraft", "reason": f"price rose from {money(baseline)} to {money(price)} while ads are live: corrected drafts queued, the live ads stay up until they are approved"},
+                              f"superseded by the price {money(price)}")
                 else:
                     self.decide(item_id, "skip", f"price rose by {money(-drop)}; a rise is not a reason to advertise")
             else:
@@ -555,7 +653,7 @@ class Run:
             self.decide(item_id, "skip", "already advertised and nothing changed")
             return None
         if not mem:
-            return go({**base, "trigger": "new", "reason": f"new to the feed, available, {photos} photos, {price_label}"})
+            return go({**base, "trigger": "new", "reason": f"new to the feed, {row.get(feed['status'], '').lower() or 'available'}, {photos} photos, {price_label}"})
         if event in adv.get("new_events", ["new"]):
             return go({**base, "trigger": "new", "reason": f"listed as new again and not advertised yet; {photos} photos, {price_label}"})
         if go({"probe": True}) is None:  # a rejection or the retry limit is why nothing happens, and it said so
@@ -593,9 +691,17 @@ class Run:
         rest = [w for w in re.findall(r"[a-z']{2,}|\d", rest.lower()) if w not in ignore]
         return bool(said_above and not rest and not negated), said_above, said_below
 
+    def watcher_by_id(self, ref: str):
+        """The watcher a reference names: the exact id, or the same id in another case when only one watcher has it."""
+        exact = self.con.execute("SELECT * FROM watchers WHERE watch_id=?", (ref,)).fetchone()
+        if exact:
+            return exact
+        close = self.con.execute("SELECT * FROM watchers WHERE watch_id=? COLLATE NOCASE", (ref,)).fetchall()
+        return close[0] if len(close) == 1 else None
+
     def sender(self, ref: str):
         """(watcher on file, address) behind a reply reference: a watch id, or an address, bare or decorated."""
-        watcher = self.con.execute("SELECT * FROM watchers WHERE watch_id=? COLLATE NOCASE", (ref,)).fetchone()
+        watcher = self.watcher_by_id(ref)
         address = EMAIL.search((ref or "").lower())
         if not watcher and address:
             watcher = self.con.execute("SELECT * FROM watchers WHERE email=? ORDER BY watch_id", (address.group(0),)).fetchone()
@@ -604,18 +710,18 @@ class Run:
     def by_optout_channel(self, row: dict) -> bool:
         return row.get("channel", "").strip().lower() in [c.lower() for c in self.pack["replies"].get("optout_channels", ["email"])]
 
-    def plain_optouts(self, rows: list[dict] | None) -> int:
+    def plain_optouts(self, rows: list[dict] | None, why: str = "recorded although the run stopped") -> int:
         """Opt-outs that need no model: recorded even when the rest of the run cannot go ahead. Nothing else is touched."""
         count = 0
         for row in rows or []:
             watcher, email = self.sender(row.get("reply_to", ""))
             plain = self.reads_stop(row.get("message", ""), watcher["name"] if watcher else "")[0]
-            if plain and email and self.by_optout_channel(row) and not row.get(ROW_PROBLEM) and not self.suppressed(email):
+            if plain and email and self.by_optout_channel(row) and not row.get(ROW_PROBLEM) and not row.get(ROW_CUT) and not self.suppressed(email):
                 self.con.execute("INSERT INTO suppression(email, source, at) VALUES (?,?,?)",
                                  (email, f"reply via {row.get('channel', '')}", row.get("received_at", "")))
                 for draft in self.open_queue(recipient=email, kinds=("email",)):
                     self.withdraw(draft, f"{email} unsubscribed")
-                self.decide(f"reply {one_line(row.get('reply_to', ''), 40)}", "unsubscribe", f"asked to stop: {email} is suppressed for good (recorded although the run stopped)")
+                self.decide(f"reply {one_line(row.get('reply_to', ''), 40)}", "unsubscribe", f"asked to stop: {email} is suppressed for good ({why})")
                 count += 1
         return count
 
@@ -640,16 +746,25 @@ class Run:
             if row.get(ROW_EXTRA):  # an unquoted comma cut the message: put it back together, and trust the row less
                 row["message"] = f"{row.get('message', '')},{row.pop(ROW_EXTRA)}"
             digest = hashlib.sha256(db.dumps(row).encode()).hexdigest()
-            if self.con.execute("SELECT 1 FROM replies_seen WHERE hash=?", (digest,)).fetchone():
+            core = hashlib.sha256(db.dumps(["reply", row.get("reply_to", "").strip().lower(), row.get("channel", "").strip().lower(),
+                                            row.get("received_at", "").strip(), " ".join(row.get("message", "").split())]).encode()).hexdigest()
+            if self.con.execute("SELECT 1 FROM replies_seen WHERE hash IN (?,?)", (digest, core)).fetchone():
                 continue
-            self.con.execute("INSERT INTO replies_seen(hash, run_id) VALUES (?,?)", (digest, self.run_id))
+            self.con.execute("INSERT OR IGNORE INTO replies_seen(hash, run_id) VALUES (?,?)", (core, self.run_id))
+            row["_core"] = core
             fresh.append(row)
         limit = self.pack["replies"].get("max_per_run", 200)
         if len(fresh) > limit:  # the rest are not marked as seen, so the next run reads them
             for row in fresh[limit:]:
-                self.con.execute("DELETE FROM replies_seen WHERE hash=?", (hashlib.sha256(db.dumps(row).encode()).hexdigest(),))
+                self.con.execute("DELETE FROM replies_seen WHERE hash=?", (row["_core"],))
             self.flag("replies", f"the replies file holds {len(fresh)} new replies; {limit} were read in this run, the rest follow in the next")
             self.decide("replies", "defer", f"{len(fresh) - limit} replies over the limit of {limit} per run are read in the next run")
+            self.plain_optouts(fresh[limit:], "recorded now; the rest of that reply is read in the next run")  # an opt-out never waits its turn
+            for row in fresh[limit:]:  # and wording that may be one holds that address until its reply is read
+                watcher, email = self.sender(row.get("reply_to", ""))
+                if email and not self.suppressed(email) and any(self.reads_stop(f"{row.get('message', '')} {row.get(ROW_CUT, '')}")[1:]):
+                    self.held_addresses.add(email)
+                    self.decide(f"reply {one_line(row.get('reply_to', ''), 40)}", "skip", f"a reply waiting for the next run may ask to stop: {email} is not emailed in this run")
             fresh = fresh[:limit]
         if not fresh:
             return
@@ -658,7 +773,7 @@ class Run:
         context = []
         for index, row in enumerate(fresh):
             ref = row.get("reply_to", "")
-            watcher = self.con.execute("SELECT * FROM watchers WHERE watch_id=? COLLATE NOCASE", (ref,)).fetchone()
+            watcher = self.watcher_by_id(ref)
             address = EMAIL.search(ref.lower())  # the reply may be referenced by the sender's address, bare or decorated
             if not watcher and address:
                 watcher = self.con.execute("SELECT * FROM watchers WHERE email=? ORDER BY watch_id", (address.group(0),)).fetchone()
@@ -705,6 +820,10 @@ class Run:
             # further down may be theirs or may be quoted, so a person decides.
             malformed = bool(row.get(ROW_PROBLEM))  # the columns of this row cannot be trusted, so it never opts anyone out
             said_stop, said_above, said_below = self.reads_stop(message, watcher["name"] if watcher else "")
+            cut = row.get(ROW_CUT, "")
+            if cut:  # the message was longer than a cell may be: what was cut off is still read for a request to stop
+                said_stop = False
+                said_below = said_below or (not said_above and any(self.reads_stop(cut)[1:]))
             said_stop = said_stop and not malformed
             if malformed and not (said_above or said_below):  # the wording may sit in the wrong cell
                 said_below = any(self.reads_stop(str(v))[1] for k, v in row.items() if k != ROW_PROBLEM and v)
@@ -738,11 +857,14 @@ class Run:
                 # wording under a quote, not from a channel that does not prove who wrote. Until a person resolves it,
                 # no email is drafted or published for this address.
                 why = ("said on a channel other than email" if said_above and not by_email else "it comes with other text or a question" if said_above else
+                       f"the message was cut at {MAX_FIELD} characters and the wording is in the part that was cut" if said_below and cut else
                        "the wording is below a quoted message" if said_below else "the analyst read part of it that way")
                 category = "possible_unsubscribe"
                 summary = f"May be asking to stop ({why}). No email goes to {email or 'this sender'} until this is resolved (bot resolve). {summary}"
             if category != "unsubscribe":
                 notes = []
+                if cut:
+                    notes.append(f"the message was longer than {MAX_FIELD} characters and was cut; read the original")
                 if malformed:
                     notes.append("the row did not match the file's columns (an unquoted comma?); the message was put back together, check it")
                 if not watcher and not entry["item"]:
@@ -799,6 +921,7 @@ class Run:
                 if not fact:
                     continue
                 banned = bool(validate.banned_hits(fact, self.pack)) or bool(fact_banned & set(validate.words_in(fact))) or bool(
+                    re.search(r"[<>{}\[\]|\\]|https?:|www\.|@|(\b(zero|oh|one|two|three|four|five|six|seven|eight|nine)\b[\s,-]*){4,}", fact, re.IGNORECASE)) or bool(
                     re.search(r"(?<![\d/.])\d{4,}(?![\d/]|\s?(?:km|kms|kw|cc|kg|mm|nm|rpm|l)\b)", fact.replace(",", ""), re.IGNORECASE))  # a bare large number reads as a price
                 if validate.grounded(fact, plan["safe_description"]) and not banned and not validate.money_in(fact) and validate.plain_script(fact):
                     kept.append(fact)
@@ -807,6 +930,19 @@ class Run:
             plan["facts"] = kept
             if dropped:
                 self.decide(plan["id"], "drop fact", f"not backed by the safe part of the description, left out: {'; '.join(dropped)}")
+            # What the description says and the copy will not: named, so nothing is left out silently, and when it reads
+            # like a defect or a condition a buyer should know about, a person decides before any draft is approved.
+            unused = [c for c in validate.clauses(plan["safe_description"]) if not any(validate.grounded(c, fact) or validate.grounded(fact, c) for fact in kept)]
+            said = [validate._norm(d) for d in dropped]  # already named in the line above, whole or in pieces
+            quiet = [c for c in unused if not any(d and d in validate._norm(c) for d in said)]
+            if quiet:
+                self.decide(plan["id"], "drop fact", f"description text not used in the copy: {one_line('; '.join(quiet), 160)}")
+            tell = {str(w).lower() for w in self.pack["feed"].get("disclosure_words", [])}
+            owed = [c for c in unused if tell & set(validate.words_in(c))]
+            if owed:
+                plan["flags"].append("condition_not_in_copy")
+                self.flag(plan["id"], f"{self.title(plan['row'])}: the feed says \"{one_line('; '.join(owed), 120)}\" and the drafts do not mention it: decide what buyers are told before approving")
+                self.decide(plan["id"], "flag", "the description mentions a defect or condition the copy leaves out; drafts carry the flag condition_not_in_copy, so a plain 'approve --all' leaves them out")
             if verdict.get("suspicious") and "feed_text_suspicious" not in plan["flags"]:
                 plan["flags"].append("feed_text_suspicious")
                 self.flag(plan["id"], f"{self.title(plan['row'])}: the analyst found suspicious text in the description: {one_line(validate.model_text(verdict.get('suspicious_reason'), keep_newlines=False), 120)}")
@@ -910,7 +1046,7 @@ class Run:
         price_text = str(price) if price is not None else adv["price_on_application"]
         for name, fields in final.items():
             payload = {"item_id": plan["id"], "item": self.title(row), "channel": name, "trigger": plan["trigger"],
-                       "price": price_text, "fields": fields, "characters": {k: len(v) for k, v in fields.items()}}
+                       "old_price": plan.get("old_price"), "price": price_text, "fields": fields, "characters": {k: len(v) for k, v in fields.items()}}
             self.con.execute(
                 "INSERT INTO queue(run_id, kind, item_ids, channel, payload, reason, flags, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
                 (self.run_id, "ad", db.dumps([plan["id"]]), name, db.dumps(payload), reason, db.dumps(flags), "pending", db.now()),
@@ -929,6 +1065,12 @@ class Run:
             if item_id in self.in_feed or item["status"] not in adv["statuses"] or self.open_queue(item_id=item_id, kinds=("ad",)):
                 continue
             price = int(item["price"]) if (item["price"] or "").isdigit() else None
+            count = parse_int(db.loads(item["data"], {}).get(self.pack["feed"]["photos"] or "", "")) if self.pack["feed"]["photos"] else None
+            if count is not None and count < adv["min_photos"]:
+                self.con.execute("UPDATE items SET owed=0, flagged=1 WHERE item_id=?", (item_id,))
+                self.flag(item_id, f"{self.title(db.loads(item['data'], {}))}: cannot be advertised under the current rules: {count} photos, needs at least {adv['min_photos']}")
+                self.decide(item_id, "flag", f"not advertised, flagged for {self.pack.owner}: {count} photos, needs at least {adv['min_photos']}")
+                continue
             plan = {"id": item_id, "row": db.loads(item["data"], {}), "price": price, "old_price": None, "trigger": "new", "owed": True,
                     "reason": "held over from an earlier run, drafted now"}
             live = self.con.execute("SELECT * FROM ads WHERE item_id=? AND status='live'", (item_id,)).fetchall()
@@ -943,7 +1085,7 @@ class Run:
                 continue
             if live:  # still advertised at an older price: the owed work is the price drop
                 shown = live[0]["price"] or ""
-                if price is None or not shown.isdigit() or int(shown) - price < adv["min_price_drop"]:
+                if price is None or not shown.isdigit() or int(shown) - price < self.pack.drop_needed(int(shown)):
                     continue
                 plan.update(trigger="price_drop", old_price=int(shown),
                             reason=f"price drop from {money(int(shown))} to {money(price)} held over from an earlier run")
@@ -1003,7 +1145,8 @@ class Run:
         self.con.execute("DELETE FROM meta WHERE key='email_backlog'")
         for w in watchers:
             label = one_line(f"{w['watch_id']} {w['name']}", 60)
-            if any(len(w[k] or "") > 80 or validate.looks_like_instruction(w[k] or "", pack) for k in ("watch_id", "name", "wants")):
+            if any(len(w[k] or "") > 80 or validate.looks_like_instruction(w[k] or "", pack) for k in ("watch_id", "name", "wants")) or re.search(
+                    r"[<>{}\[\]\\|]|https?:|www\.|\d{4,}", w["name"] or ""):  # a name goes into the greeting word for word
                 self.flag(w["watch_id"][:40], f"watch-list entry {one_line(w['watch_id'], 40)} holds unexpected text in its name or wants; not emailed")
                 self.decide(label, "skip", "the name or wants field holds unexpected text; not sent to the model, not emailed")
             elif not w["wants"]:
@@ -1014,7 +1157,7 @@ class Run:
                 self.decide(label, "skip", "no valid email address on the watch list")
             elif not w["opted_in"]:
                 self.decide(label, "skip", f"not opted in (needs '{rules['opt_in_value']}'): never emailed")
-            elif w["email"] in on_hold:
+            elif w["email"] in on_hold or w["email"] in self.held_addresses:
                 self.decide(label, "skip", "a reply from this address may be a request to stop; not emailed until a person resolves it")
                 self.owe(w["email"], [p["id"] for p in candidates if p["id"] in triggered])  # matched once the hold is lifted
             elif w["email"] in declined:
@@ -1072,6 +1215,11 @@ class Run:
                     misses.append(f"{item_id}: {why}")
                     continue
                 price, ceiling = plan["price"], w["max_price"]
+                # A budget written into the wants text ("hatchback under $15k") counts as much as the max_price column: the lower one wins.
+                said = re.search(r"\b(?:under|below|max(?:imum)?|up to|less than|no more than|budget(?: of)?)\s*\$\s*(\d[\d,]*(?:\.\d+)?)\s*(k\b)?", w["wants"] or "", re.IGNORECASE)
+                if said:
+                    stated = int(float(said.group(1).replace(",", "")) * (1000 if said.group(2) else 1))
+                    ceiling = stated if ceiling is None or ceiling < 0 else min(ceiling, stated)
                 if price is None and not rules.get("poa_can_match", False):
                     self.decide(label, "skip", f"{name} fits '{w['wants']}' but has no price to check against the budget")
                 elif price is not None and ceiling is not None and price > ceiling:
@@ -1484,10 +1632,27 @@ def execute(*, run_date: str, data_dir: Path, pack: Pack, config: dict, llm_fact
                         "(if that last date was a typo, repeat this run with --any-date)", EXIT_DATA)
             return EXIT_DATA
         first_run = last is None
+        # One memory file, one business: a second client's pack on the same file would email the first client's watchers.
+        mine = {"name": str(pack["business"]["name"]), "feed": files["feed"], "id": pack["feed"]["id"], "noun": pack.noun}
+        bound = con.execute("SELECT value FROM meta WHERE key='business'").fetchone()
+        theirs = db.loads(bound["value"], {}) if bound else {}
+        if theirs and theirs.get("name") != mine["name"] and any(theirs.get(k) != mine[k] for k in ("feed", "id", "noun")):
+            con.execute("ROLLBACK")
+            write_alert(out_dir, run_date, "memory", f"the memory file {db_path.name} belongs to '{one_line(str(theirs.get('name')), 60)}' and this pack is '{mine['name']}'; "
+                        "give this business its own --state and --out", EXIT_DATA)
+            return EXIT_DATA
         llm = llm_factory()
         cur = con.execute("INSERT INTO runs(run_date, data_dir, input_hash, status, started_at) VALUES (?,?,?,?,?)",
                           (run_date, str(data_dir), input_hash, "running", db.now()))
         run = Run(con, pack, llm, config, cur.lastrowid, run_date)
+        con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('business', ?)", (db.dumps(mine),))
+        rules_now = hash_inputs([pack.path / "rules.yaml", pack.path / "SKILL.md"])
+        rules_then = con.execute("SELECT value FROM meta WHERE key='rules_hash'").fetchone()
+        if rules_then and rules_then["value"] != rules_now:
+            again = con.execute("UPDATE items SET retry=0 WHERE retry>0").rowcount  # copy that kept failing the old rules gets a fresh start
+            run.decide("rules", "note", "rules.yaml or SKILL.md changed since the last run: drafts and live ads are checked against the rules as they are now"
+                       + (f"; {again} {pack.noun}(s) whose copy kept failing are tried again" if again else ""))
+        con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('rules_hash', ?)", (rules_now,))
         for earlier in stopped_dates(out_dir):  # a stopped day that was never repeated
             if earlier != run_date and not con.execute("SELECT 1 FROM runs WHERE run_date=? AND status='completed'", (earlier,)).fetchone():
                 run.flag("run", f"the run for {earlier} stopped and no run for that date completed since; that day's data (sold {pack.noun}s, replies, new {pack.noun}s) may never have been processed")

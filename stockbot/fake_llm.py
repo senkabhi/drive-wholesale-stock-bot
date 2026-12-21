@@ -84,7 +84,7 @@ class FakeLLM:
         facts = " ".join(f"{f}." for f in data["facts"])
         body = f"{data['item']}. {km}. {price}.{drop} {facts} Message Drive Wholesale to enquire.".replace("  ", " ")
         short = f"{data['item']}, {price}."
-        if "marketplace" not in data["channels"]:  # any other business pack: fill every field of every channel it defines
+        if set(data["channels"]) != {"marketplace", "instagram", "meta_ad"}:  # any other set of channels: fill every field of every channel defined
             generic = f"{data['item']}. {price}.{drop} {facts} Message us to enquire.".replace("  ", " ")
             out = {}
             for name, spec in data["channels"].items():

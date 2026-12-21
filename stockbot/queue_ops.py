@@ -324,16 +324,35 @@ def read_approvals_file(path: Path) -> tuple[list[tuple[int, str, str]], list[st
     """CSV with columns id, decision (approve or reject), note. Returns (decisions, lines that could not be read)."""
     decisions, unread = [], []
     with path.open(encoding="utf-8-sig", newline="") as handle:
+        try:
+            rows = list(csv.DictReader(handle, strict=True))
+        except csv.Error as exc:  # a quote left open would swallow the lines after it into one note
+            raise ValueError(f"the approvals file cannot be read ({exc}); nothing in it was applied") from exc
+        handle.seek(0)
         reader = csv.DictReader(handle)
+        header = [(n or "").strip().lower() for n in reader.fieldnames or []]
         names = {(n or "").strip().lower(): n for n in reader.fieldnames or []}
         if "id" not in names or "decision" not in names:
             raise ValueError("an approvals file needs the columns 'id' and 'decision'")
+        twice = sorted({n for n in header if n and header.count(n) > 1})
+        if twice:
+            raise ValueError(f"the approvals file names a column more than once ({', '.join(twice)}); nothing in it was applied")
+        seen: dict[int, str] = {}
         for number, row in enumerate(reader, 2):
             raw_id = (row.get(names["id"]) or "").strip()
             verdict = (row.get(names["decision"]) or "").strip().lower()
             note = (row.get(names.get("note", "")) or "").strip() if "note" in names else ""
-            if raw_id.isdigit() and len(raw_id) < 16 and verdict in APPROVE | REJECT:
-                decisions.append((int(raw_id), "approved" if verdict in APPROVE else "rejected", note))
+            if None in row or any(v is None for v in row.values()) or "\n" in note:
+                unread.append(f"line {number}: the cells do not match the header")
+            elif raw_id.isdigit() and len(raw_id) < 16 and verdict in APPROVE | REJECT:
+                verdict = "approved" if verdict in APPROVE else "rejected"
+                if seen.get(int(raw_id), verdict) != verdict:  # approve and reject for one id: neither is applied
+                    decisions = [d for d in decisions if d[0] != int(raw_id)]
+                    unread.append(f"line {number}: id {raw_id} is both approved and rejected in this file; left undecided")
+                    seen[int(raw_id)] = "both"
+                elif int(raw_id) not in seen:
+                    seen[int(raw_id)] = verdict
+                    decisions.append((int(raw_id), verdict, note))
             elif raw_id or verdict:
                 unread.append(f"line {number}: id '{raw_id}', decision '{verdict}'")
     return decisions, unread

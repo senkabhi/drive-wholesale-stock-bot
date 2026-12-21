@@ -204,6 +204,21 @@ replies:
   - \bno more (emails?|messages|contact)\b
   - \b(do not|don.?t|stop) (email|contact|message)(ing)? me\b
   - \bstop (the|these|your) emails\b
+  - '\bun-?subs?c?ribe\b'
+  - '\b(do not|don.?t|dont|never|stop) (e-?mail|contact|message|text|write)'
+  - '\bopt me out\b'
+  - '\bcancel (my|the|this) (subscription|emails?|alerts?)\b'
+  - '\bleave me alone\b'
+  - '\bnot interested\b'
+  - '\bstop it\b'
+  - '^\s*no more\s*[.!]*\s*$'
+  - '\bnever signed up\b'
+  - '\bwrong (person|address|email)\b'
+  - '\bdelete (all )?my (data|details|information|address|email)\b'
+  - '\bkeine e-?mails\b'
+  - '\babmelden\b'
+  - '\bd[eé]sabonner\b'
+  - '\bne (s|š)aljite\b'
   max_per_run: 200
   optout_channels:
   - email

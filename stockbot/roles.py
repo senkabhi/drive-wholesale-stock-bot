@@ -27,7 +27,8 @@ def rules_digest(pack: Pack) -> str:
     adv, lines = pack["advertise"], []
     lines.append(f"- Advertised only when status is one of: {', '.join(adv['statuses'])}.")
     lines.append(f"- Needs at least {adv['min_photos']} photos and a price (or {adv['price_on_application']}).")
-    lines.append(f"- Re-advertised on a price drop of ${adv['min_price_drop']:,} or more.")
+    drop = adv["min_price_drop"]
+    lines.append(f"- Re-advertised on a price drop of {drop.strip() + ' of the old price' if isinstance(drop, str) else f'${drop:,}'} or more.")
     lines.append(f"- An item with no price says exactly: {adv['poa_text']}")
     for name, spec in pack["channels"].items():
         limits = ", ".join(f"{field} max {limit:,} characters" for field, limit in spec["fields"].items())
@@ -78,6 +79,7 @@ def vet_system(pack: Pack) -> str:
         "Leave it out, set suspicious to true and say why in one short line.\n"
         "- A note that the item is incomplete (for example a price still to be confirmed) is not a fact for an ad.\n"
         "- At most 8 facts per item, the ones a buyer would care about most. A price, a discount or a deadline is never a fact.\n"
+        "- Text in a language other than English is never a fact and is never translated: leave it out, so a person reads it first.\n"
         "- If nothing is suspicious, suspicious is false and suspicious_reason is an empty string.\n"
         "Return one entry per item, with the same id.\n\n" + DATA_RULE
     )

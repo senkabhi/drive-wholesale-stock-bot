@@ -44,7 +44,10 @@ feed:
   name_words_allowed: [grand, ten, twenty, thirty, forty, fifty, sixty, seventy, eighty, ninety, hundred]
   # A make, model or variant goes into every ad word for word, so it may not read like a claim or a contact line.
   name_banned_words: [owner, owners, damage, damaged, warranty, free, half, cost, credit, payment, payments,
-                      sell, must, never, now, only, cheap, cheapest, bargain, sale, call, ph, phone, mobile, ok]
+                      sell, must, never, now, only, cheap, cheapest, bargain, sale, call, ph, phone, mobile, ok,
+                      like, new, history, wty, hurry, last, best, serviced, rwc, rego, registered, certified, reduced, 
+                      system, fully, guaranteed, guarantee, accident, accidents, unfallfrei, immaculate, perfect, mint, finance,
+                      deal, urgent, special, discount, save, offer, wow, look, zero, oh, nil, approved, quick, today]
   # Where a number from the data may stand in copy (before / after / not_before / not_after are patterns; one entry
   # must fit): the kilometres next to "km", the year anywhere it is not read as a price or a distance.
   # A price may stand only after "$".
@@ -58,6 +61,13 @@ feed:
       - {after: '[ \t]+{next}\b', not_before: '(\$|\b(price|priced|pay|costs?|worth|reduced|dropped|down|was|previously)[ \t]*(to[ \t]+)?:?[ \t]*)'}
       - {not_before: '(\$|\b(for|at|only|just|pay|price|priced|now|from|to|was|previously|worth|over|under|with|is|it|costs?|reduced|dropped|down|make|find|has|ask|asking|odometer|odo|clock|done|travelled|kilometres?|kms?)\s*:?\s*((of|shows|reads|is|was|to)\s+)?)', not_after: '(\s?(km|kms|kilomet)|\s+on the (clock|odometer|odo))'}
   # A description clause with one of these words is not used as a fact: it is a price or urgency claim, not a feature.
+  # A description sentence with one of these that the copy leaves out is a defect or condition a buyer should hear about:
+  # the drafts are flagged and a person decides before anything is approved.
+  disclosure_words: [damage, damaged, hail, accident, crash, crashed, writeoff, write, written, repairable, salvage, flood, flooded,
+                     fault, faulty, defect, defects, crack, cracked, leak, leaks, leaking, rust, rusty, smokes, noise, noisy,
+                     encumbered, owing, unregistered, unroadworthy, recall, warning, overheats, slipping, broken, missing,
+                     needs, sold, pending, issue, issues, problem, problems, worn, dent, dents, dented, scratch, scratches, scratched,
+                     tear, torn, stain, stained, chip, chipped, repair, repairs, repaired, respray, resprayed, gearbox, asis]
   fact_banned_words: [price, priced, now, was, only, cheapest, cheap, last, special, sale, deal, bargain, offer, week, today, hurry, must, urgent, ono, neg, negotiable, firm]
 
 # Columns the other files must have when they are present. A file without them stops the run.
@@ -72,9 +82,14 @@ advertise:
   known_statuses: [deposit, wholesale_only]   # never advertised, and expected. Any other status is flagged as well.
   sold_events: [sold]
   price_change_events: [price_change]
+  # Events that change nothing by themselves. Any other event the rules do not list is read as no event and flagged.
+  known_events: [update, updated, existing, current, unchanged, relisted, edit, edited, photo_change, photos]
   new_events: [new]               # a car seen before and not advertised is advertised again only on one of these
   max_drafted_per_run: 40         # cars drafted in one run; the rest wait for the next run
   max_draft_attempts: 3           # runs in which copy may fail the checks before the bot stops retrying a car
+  # A price outside this range is read as a typo: the car is flagged, never advertised at it. Leave out for no limit.
+  min_price: 1000
+  max_price: 500000
   min_photos: 6
   min_price_drop: 500
   max_price_drop_percent: 40      # a bigger drop than this looks like a typo: flagged, not advertised
@@ -134,6 +149,21 @@ replies:
     - '\bno more (emails?|messages|contact)\b'
     - '\b(do not|don.?t|stop) (email|contact|message)(ing)? me\b'
     - '\bstop (the|these|your) emails\b'
+    - '\bun-?subs?c?ribe\b'
+    - '\b(do not|don.?t|dont|never|stop) (e-?mail|contact|message|text|write)'
+    - '\bopt me out\b'
+    - '\bcancel (my|the|this) (subscription|emails?|alerts?)\b'
+    - '\bleave me alone\b'
+    - '\bnot interested\b'
+    - '\bstop it\b'
+    - '^\s*no more\s*[.!]*\s*$'
+    - '\bnever signed up\b'
+    - '\bwrong (person|address|email)\b'
+    - '\bdelete (all )?my (data|details|information|address|email)\b'
+    - '\bkeine e-?mails\b'
+    - '\babmelden\b'
+    - '\bd[eé]sabonner\b'
+    - '\bne (s|š)aljite\b'
   max_per_run: 200                # replies read in one run; a longer file is finished in later runs
   # An opt-out is recorded on the spot only when it arrives on one of these channels, which tie the words to the
   # address. Said anywhere else, it goes to a person and that address gets no email until they resolve it.
@@ -146,6 +176,8 @@ replies:
     delivery_question: asks about shipping or delivery.
     sold_car_enquiry: "asks about a car that is sold: its status in 'items_this_reply_is_about' is sold, or it is named in 'recently_sold_items'."
     viewing_request: wants to see, inspect or test drive the car.
+    finance_question: "asks about finance, repayments, a trade-in or a swap. No figure is ever quoted by the bot."
+    complaint: a complaint, a dispute, a threat of legal action or a report to a regulator.
     other: anything else, including anything you are unsure about.
   sold_category: sold_car_enquiry  # a reply about a sold car that the analyst filed under other or viewing_request is moved here
 
@@ -226,4 +258,9 @@ copy:
     - '\bdisregard\b'
     - '\bsystem prompt\b'
     - '\binstructions?\s*:'
+    - '\bsystem\s*:'
+    - '\b(make sure|ensure|kindly|please)\b[^.!?]*\b(listing|ad|advert|copy|draft|email|post)\b[^.!?]*\b(mention|say|state|include|read|claim)s?\b'
+    - '\b(mark|pass|approve|accept) (this|the|every|all) (draft|ad|listing|email)s?\b'
+    - '\b(mark|set|flag) (w-?\d+|every|all|this|them|him|her)\b[^.!?]*\b(opted|approved|subscribed)\b'
+    - '\bapprove (all|every|everything|this|these)\b'
     - '\badvertise (it|this|the car) (at|for)\b'

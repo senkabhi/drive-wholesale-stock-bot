@@ -16,9 +16,16 @@ from .pack import ROOT, ConfigError, load_config, load_env, load_pack
 from .pipeline import EXIT_DATA, EXIT_OK, EXIT_RUNTIME, OutboxError, execute, write_alert
 
 
+START = Path.cwd()  # where the command was typed, before main() changes into the project folder
+
+
 def _path(value: str) -> Path:
-    """Relative paths are relative to the project folder (main() changes into it), so output never shows a local absolute path."""
-    return Path(value)
+    """Relative paths are relative to the project folder (main() changes into it), so output never shows a local absolute path.
+    A relative path that exists only where the command was typed (a pack or data folder elsewhere) is taken from there."""
+    path = Path(value)
+    if not path.is_absolute() and not (ROOT / path).exists() and (START / path).exists():
+        return (START / path).resolve()
+    return path
 
 
 def _id(value: str) -> int:
@@ -26,6 +33,9 @@ def _id(value: str) -> int:
     if not 0 < number < 2 ** 53:
         raise argparse.ArgumentTypeError("not a valid id")
     return number
+
+
+_id.__name__ = "id"  # argparse names the type in its error: "invalid id value"
 
 
 def make_llm(config: dict):
@@ -43,7 +53,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pack", help="business pack folder (overrides config)")
     parser.add_argument("--state", help="SQLite memory file (overrides config)")
     parser.add_argument("--out", help="output folder (overrides config)")
-    sub = parser.add_subparsers(dest="command", required=True)
+    anywhere = argparse.ArgumentParser(add_help=False)  # the same four options are accepted after the command too
+    for flag in ("--config", "--pack", "--state", "--out"):
+        anywhere.add_argument(flag, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    real_sub = parser.add_subparsers(dest="command", required=True)
+
+    class sub:  # every command gets those options
+        @staticmethod
+        def add_parser(name, **kw):
+            return real_sub.add_parser(name, parents=[anywhere], **kw)
 
     p = sub.add_parser("run", help="run the daily cycle for one date")
     p.add_argument("--date", required=True, help="run date, YYYY-MM-DD")
@@ -83,6 +101,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--open", action="store_true", help="open the page in the default browser")
 
     args = parser.parse_args(argv)
+    try:
+        return _run(args)
+    except KeyboardInterrupt:  # an interrupted run writes nothing to memory: its work is one transaction
+        print("\nStopped by the keyboard. Nothing from this command was saved; run it again when ready.", file=sys.stderr)
+        return 130
+
+
+def _run(args) -> int:
     os.umask(0o077)  # the outbox, reports and logs hold email addresses: readable by the owner only
     os.chdir(ROOT)
     load_env()
