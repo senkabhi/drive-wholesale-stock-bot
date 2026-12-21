@@ -18,7 +18,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
-uv run pytest               # 426 tests, no key or network needed
+uv run pytest               # 436 tests, no key or network needed
 scripts/three_runs.sh       # the three hand-back runs, results in runs/
 ```
 
@@ -53,7 +53,7 @@ Exit codes: `0` done, `2` a data file is missing or unreadable (nothing drafted)
 | 2 | Day 2, 2026-12-22, with the changes, the new watcher and the replies | 10609 taken down, 10636 re-advertised at $19,480, 10710 advertised, 1 email, 1 opt-out, 2 hand-offs |
 | 3 | Day 2 again with `stock_feed.csv` removed | exit code 2, an alert file, no model call, memory byte-identical |
 
-The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.32 for Run 1, 11 calls and US$0.09 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
+The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.26 for Run 1, 11 calls and US$0.09 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
 
 ## How it is built
 
@@ -230,8 +230,9 @@ While working on the page itself, `uv run python -m stockbot.web 8770 --watch` s
 ![Approval desk](docs/approval-desk.jpg)
 
 - **To approve:** one row per car or email with its one-line reason. Open a row to read the copy per channel, with character counts against each limit. Approve or reject one draft, one car, or everything without a flag. A flagged draft is only ever approved one at a time.
-- **Edit:** a person can rewrite a waiting draft. The stored draft is never changed: it is withdrawn and the edited text becomes a new waiting draft, after the same rule checks (channel limits, the dealer line, the unsubscribe line, wording the rules do not allow). A price that the draft did not already carry is refused, because prices come from the feed. An edit is not an approval.
+- **Edit:** a person can rewrite a waiting draft, within the same rules the writer is held to. In an ad the price stays the feed's price, no number may appear that the data does not hold, and the dealer line stays last and appears once; wording the code cannot verify is saved with a "read first" flag, so a bulk approval leaves it alone. In an email only the subject and the opening can change: the list of cars with prices, the unsubscribe line and the dealer line are written by code and are shown read-only. The stored draft is never changed: it is withdrawn and the edited text becomes a new waiting draft that still needs approval, and the edit is recorded as a decision with the editor's name.
 - **For Shane:** hand-offs and flags, with the buyer's message and the one-line summary.
+- **Published:** what was approved and written to the outbox file, and how many people have opted out.
 - **Decisions:** every decision of every run with its reason, and the cost per role.
 
 It calls the same functions as `bot approve`, `bot reject`, `bot resolve` and `bot publish`, so the approval gate is the same one, and the database triggers still refuse anything else. It cannot start a run and it sends nothing anywhere.

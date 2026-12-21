@@ -9,7 +9,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from stockbot import ui
+from stockbot import db, queue_ops, ui
 
 TOKEN = "test-token"
 
@@ -165,3 +165,211 @@ def test_edit_replaces_a_pending_draft_and_keeps_the_rules(desk):
         assert not refused["ok"] and "Not saved" in refused["message"], bad[:40]
     assert {q["id"]: q for q in desk.state()["queue"]}[ok["id"]]["status"] == "pending"
     assert not desk.post("edit", {"id": ad["id"], "fields": {long_field: "anything"}})["ok"]  # the withdrawn original stays as it was
+
+
+def _ad(desk, title, channel="marketplace"):
+    return next(q for q in desk.state()["queue"] if q["kind"] == "ad" and q["status"] == "pending" and q["channel"] == channel and title in q["items"][0]["title"])
+
+
+def _try(desk, draft, **fields):
+    return desk.post("edit", {"id": draft["id"], "fields": fields})
+
+
+def test_an_edited_ad_cannot_say_what_a_model_draft_could_not(desk):
+    """The desk is held to the pipeline's checks: the feed's price, no number the data does not hold, the dealer line last."""
+    mazda = _ad(desk, "CX-3")
+    text = next(f["text"] for f in mazda["fields"] if f["name"] == "description")
+    footer = desk.state()["footer"]
+    body = text.replace(footer, "").strip()
+    for why, bad in {
+        "price without the dollar sign": text.replace("$16,880", "Now 9990"),
+        "price removed": text.replace("$16,880.", ""),
+        "another year and odometer": text.replace("114,888", "14,888"),
+        "spaced-out banned word": body + " G u a r a n t e e d. " + footer,
+        "text after the dealer line": f"{body}\n\n{footer}\n\nUrgent, must go.",
+        "second copy of the dealer line": f"{body} {footer.lower()}.\n\n{footer}",
+        "nothing but the dealer line": footer,
+        "longer than a field can hold": "x" * 2500,
+    }.items():
+        refused = _try(desk, mazda, description=bad)
+        assert not refused["ok"] and "Not saved" in refused["message"], why
+    poa = _ad(desk, "Silverado")
+    poa_text = next(f["text"] for f in poa["fields"] if f["name"] == "description")
+    assert not _try(desk, poa, description=poa_text.replace("Enquire for price", "59,990 ono"))["ok"]
+    assert not _try(desk, poa, description=poa_text.replace("Enquire for price", "Good value"))["ok"]
+    drop = _ad(desk, "ASX")
+    drop_text = next(f["text"] for f in drop["fields"] if f["name"] == "description")
+    assert "$15,980" in drop_text
+    assert not _try(desk, drop, description=drop_text.replace("$15,980", "$16,480"))["ok"]  # only the old price left
+    assert desk.state()["counts"]["pending"] == 21  # nothing above was saved
+
+
+def test_wording_code_cannot_check_is_saved_with_a_flag(desk):
+    mg = _ad(desk, "ZST")
+    text = next(f["text"] for f in mg["fields"] if f["name"] == "description")
+    footer = desk.state()["footer"]
+    saved = _try(desk, mg, description=text.replace(footer, "").strip() + " Lady driven, new tyres.\n\n" + footer)
+    assert saved["ok"], saved
+    new = {q["id"]: q for q in desk.state()["queue"]}[saved["id"]]
+    assert "unverified_wording" in new["flags"]
+    assert len(new["fields"][-1]["text"]) == len(text) + len(" Lady driven, new tyres.")
+    desk.post("decide", {"ids": [saved["id"]], "decision": "approve"})  # a bulk approval leaves a flagged draft where it is
+    assert {q["id"]: q for q in desk.state()["queue"]}[saved["id"]]["status"] == "pending"
+    edits = [d for d in desk.state()["runs"][0]["decisions"] if d["action"] == "edit"]
+    assert edits and "Shane" in edits[0]["reason"] and f"#{saved['id']}" in edits[0]["reason"]
+
+
+def test_in_an_email_only_the_subject_and_opening_can_change(desk):
+    mail = next(q for q in desk.state()["queue"] if q["kind"] == "email" and q["status"] == "pending" and not q["flags"] and len(q["items"]) == 2)
+    subject, body = (f["text"] for f in mail["fields"])
+    tail = mail["locked"]
+    assert tail and body.endswith(tail) and "Unsubscribe" in tail and "$16,880" in tail and desk.state()["footer"] in tail
+    opening = body[:-len(tail)]
+    for why, bad in {
+        "prices swapped": body.replace("$16,880", "$1").replace("$19,980", "$16,880").replace("$1.", "$19,980."),
+        "a price without the dollar sign": body.replace("$16,880", "9,990"),
+        "another car in the list": body.replace("Mazda CX-3", "Toyota LandCruiser"),
+        "unsubscribe line removed": opening + tail.replace("Reply Unsubscribe", "Reply"),
+        "pitch after the closing lines": body + "\nBuy now.",
+        "finance and a phone number in the opening": "Hi Amy,\n\nNever been in an accident, guaranteed. 99 per week on finance. Ring 0412 345 678:" + tail,
+        "a list line in the opening": "Hi Amy,\n\n- 2024 Toyota LandCruiser: $9,990." + tail,
+        "empty opening": tail.lstrip(),
+    }.items():
+        refused = _try(desk, mail, body=bad)
+        assert not refused["ok"] and "Not saved" in refused["message"], why
+    assert not _try(desk, mail, subject="")["ok"]
+    saved = _try(desk, mail, subject="Two small SUVs for you", body="Hi Amy,\n\nTwo cars that fit what you asked for have just come in:" + tail)
+    assert saved["ok"], saved
+    new = {q["id"]: q for q in desk.state()["queue"]}[saved["id"]]
+    assert new["fields"][1]["text"].endswith(tail) and new["locked"] == tail and new["recipient"] == mail["recipient"]
+
+
+def test_rejecting_every_draft_of_a_car_still_counts_after_one_was_edited(bot):
+    bot.run("2026-12-21", "day1")
+    one, two, three = (r["id"] for r in bot.rows("SELECT id FROM queue WHERE kind='ad' AND item_ids=? ORDER BY id", '["10628"]'))
+    payload = db.loads(bot.rows("SELECT payload FROM queue WHERE id=?", one)[0]["payload"], {})
+    fields = dict(payload["fields"])
+    fields["title"] = fields["title"] + " in stock"
+    new = queue_ops.edit(bot.con, bot.pack, one, "Shane", fields)
+    queue_ops.decide(bot.con, [new, two, three], "rejected", "Shane", "not this week")
+    bot.run("2026-12-22", "day1")
+    assert not bot.rows("SELECT id FROM queue WHERE kind='ad' AND item_ids=? AND run_id=2", '["10628"]')
+    assert any("rejected by Shane" in reason for _, reason in bot.decisions("10628"))
+
+
+def test_an_edit_cannot_reuse_a_number_or_reword_a_price(desk):
+    """A number stays the thing it was: the 3 of "CX-3" is not 3 km, "$16,480" is not "$16480", and letters split by signs are still the word."""
+    mazda = _ad(desk, "CX-3")
+    text = next(f["text"] for f in mazda["fields"] if f["name"] == "description")
+    footer = desk.state()["footer"]
+    body = text.replace(footer, "").strip()
+    for why, bad in {
+        "model number as km": f"{body} Just 3 km on the clock.\n\n{footer}",
+        "year as a price": f"{body} Yours for 2017.\n\n{footer}",
+        "price with cents": text.replace("$16,880", "$16,880.99"),
+        "small invented number": f"{body} Only 50 km.\n\n{footer}",
+        "price in words": f"{body} Or fifteen thou.\n\n{footer}",
+        "free": f"{body} Rego is free.\n\n{footer}",
+        "letters split by signs": f"{body} G+u+a+r+a+n+t+e+e+d, n/o a/c/c/i/d/e/n/t/s.\n\n{footer}",
+        "dealer line glued to the text": f"{body}{footer}",
+    }.items():
+        refused = _try(desk, mazda, description=bad)
+        assert not refused["ok"] and "Not saved" in refused["message"], why
+    drop = _ad(desk, "ASX")
+    drop_text = next(f["text"] for f in drop["fields"] if f["name"] == "description")
+    assert "$16,480" in drop_text
+    for why, bad in {"old price as the price": drop_text.replace("$15,980", "$16480").replace("$16,480", "$15,980", 1),
+                     "old price without was": drop_text.replace("was $16,480", "now from $16,480"),
+                     "old price respaced": drop_text.replace("$16,480", "$ 16,480")}.items():
+        assert not _try(desk, drop, description=bad)["ok"], why
+    silverado = _ad(desk, "Silverado")
+    s_text = next(f["text"] for f in silverado["fields"] if f["name"] == "description")
+    assert not _try(desk, silverado, description=s_text.replace("Enquire for price", "1500 km. Enquire for price"))["ok"]
+    assert desk.state()["counts"]["pending"] == 21
+
+
+def test_an_email_opening_keeps_its_greeting_and_cannot_imitate_the_list(desk):
+    mail = next(q for q in desk.state()["queue"] if q["kind"] == "email" and q["status"] == "pending" and not q["flags"] and len(q["items"]) == 2)
+    body, tail = mail["fields"][1]["text"], mail["locked"]
+    greeting = body.split("\n")[0]
+    assert mail["opening_limit"] >= len(body) - len(tail)
+    for why, opening in {
+        "another person": "Hi Will,\n\nNew in stock:",
+        "no greeting": "New in stock:",
+        "list line with a middle dot": f"{greeting}\n\n· 2017 Mazda CX-3 Maxx DK: Enquire.",
+        "list line with a dash": f"{greeting}\n\n– 2017 Mazda CX-3 Maxx DK: Enquire.",
+        "list pushed out of view": f"{greeting}\n\nNew in stock." + "\n ." * 30,
+        "model number as km": f"{greeting}\n\nThe Mazda CX-3 has 3 km on the clock.",
+        "price in words": f"{greeting}\n\nThe Mazda is fifteen thou.",
+    }.items():
+        refused = _try(desk, mail, body=opening + tail)
+        assert not refused["ok"] and "Not saved" in refused["message"], why
+    assert _try(desk, mail, body=f"{greeting}\n\nGood news, these have just come in:" + tail)["ok"]
+
+
+def test_ids_out_of_range_are_refused_not_crashed(desk):
+    assert not desk.post("edit", {"id": 10**30, "fields": {"title": "x"}})["ok"]
+    assert not desk.post("decide", {"ids": [10**30], "decision": "approve"})["ok"]
+    assert not desk.post("decide", {"ids": [0], "decision": "approve"})["ok"]
+
+
+def test_ordinary_edits_are_saved(desk):
+    """The rules stop invented figures and claims, not a person fixing the copy."""
+    footer = desk.state()["footer"]
+    mazda = _ad(desk, "CX-3")
+    text = next(f["text"] for f in mazda["fields"] if f["name"] == "description")
+    body = text.replace(footer, "").strip()
+    saved = _try(desk, mazda, title="2017 Mazda CX-3", description=f"{body} Come and see this CX-3.\n\n{footer}")
+    assert saved["ok"] and not {q["id"]: q for q in desk.state()["queue"]}[saved["id"]]["flags"], saved
+    meta = _ad(desk, "ZST", "meta_ad")
+    primary = next(f for f in meta["fields"] if footer in f["text"])
+    assert _try(desk, meta, **{primary["name"]: primary["text"].replace(footer, "").strip() + " Call in and see it. " + footer})["ok"]
+    drop = _ad(desk, "ASX")
+    drop_text = next(f["text"] for f in drop["fields"] if f["name"] == "description")
+    assert _try(desk, drop, description=drop_text.replace("Tidy", "Very tidy") if "Tidy" in drop_text else drop_text.replace(footer, "Call in and see it.\n\n" + footer))["ok"]
+    mail = next(q for q in desk.state()["queue"] if q["kind"] == "email" and q["status"] == "pending" and not q["flags"] and len(q["items"]) == 2)
+    body, tail = mail["fields"][1]["text"], mail["locked"]
+    assert _try(desk, mail, body=body[:-len(tail)] + " Have a look." + tail)["ok"]  # the model's own opening, one sentence longer
+
+
+def test_an_edit_cannot_turn_a_price_drop_around_or_dress_the_price(desk):
+    footer = desk.state()["footer"]
+    drop = _ad(desk, "ASX")
+    text = next(f["text"] for f in drop["fields"] if f["name"] == "description")
+    body = text.replace(footer, "").strip()
+    for why, bad in {"drop turned around": text.replace("$15,980", "$1").replace("$16,480", "$15,980").replace("$1", "$16,480"),
+                     "old price as from": f"2019 Mitsubishi ASX ES XD. 107,849 km. Now from $16,480, $15,980 previously.\n\n{footer}",
+                     "dealer line on the same line": f"{body} {footer}",
+                     "letters one per line": body + " " + "\n".join("Guaranteed") + f".\n\n{footer}"}.items():
+        assert not _try(desk, drop, description=bad)["ok"], why
+    mazda = _ad(desk, "CX-3")
+    m_text = next(f["text"] for f in mazda["fields"] if f["name"] == "description")
+    for extra in ("$16,880 plus delivery", "$16,880 each", "from $16,880"):
+        assert not _try(desk, mazda, description=m_text.replace("$16,880", extra))["ok"], extra
+    mail = next(q for q in desk.state()["queue"] if q["kind"] == "email" and q["status"] == "pending" and not q["flags"] and len(q["items"]) == 2)
+    tail, greeting = mail["locked"], mail["fields"][1]["text"].split("\n")[0]
+    for opening in (f"{greeting}\n\n2017 Mazda CX-3 Maxx DK: finance and warranty available.", f"{greeting}\n\no 2017 Mazda CX-3 Maxx DK is here.", f"{greeting}\n\nMazda CX-3: ask us now."):
+        assert not _try(desk, mail, body=opening + tail)["ok"], opening
+
+
+def test_fourth_round_edit_rules(desk):
+    footer = desk.state()["footer"]
+    insta = _ad(desk, "ASX", "instagram")
+    caption = next(f["text"] for f in insta["fields"] if footer in f["text"])
+    head = caption.split(footer)[0]
+    for tags in ("#now16480 #was15980", "#16480", "#15980each"):
+        assert not _try(desk, insta, caption=f"{head}{footer}\n\n{tags}")["ok"], tags
+    mazda = _ad(desk, "CX-3")
+    text = next(f["text"] for f in mazda["fields"] if f["name"] == "description")
+    assert not _try(desk, mazda, description=text.replace("$16,880.", "$16,880\neach."))["ok"]
+    assert _try(desk, mazda, title="2017 CX-3 Maxx")["ok"]
+    drop = _ad(desk, "ASX")
+    d = next(f["text"] for f in drop["fields"] if f["name"] == "description")
+    body = d.replace(footer, "").strip()
+    start = body.split("$")[0].rsplit(".", 1)[0] if "." in body.split("$")[0] else "2019 Mitsubishi ASX ES XD"
+    assert _try(desk, drop, description=f"{start}. Now $15,980, was $16,480.\n\n{footer}")["ok"]
+    silverado = _ad(desk, "Silverado")
+    s = next(f["text"] for f in silverado["fields"] if f["name"] == "description")
+    assert _try(desk, silverado, description=s.replace(footer, "This Silverado 1500 is ready to view.\n\n" + footer))["ok"]
+    s2 = next(f["text"] for f in _ad(desk, "Silverado")["fields"] if f["name"] == "description")
+    assert not _try(desk, _ad(desk, "Silverado"), description=s2.replace(footer, "Yours for 1500 today.\n\n" + footer))["ok"]

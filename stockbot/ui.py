@@ -44,6 +44,9 @@ def state(con, pack, out_dir: Path, by: str) -> dict:
             entry["fields"] = [{"name": k, "text": str(v), "limit": limits.get(k)} for k, v in (payload.get("fields") or {}).items()]
         elif row["kind"] == "email":
             entry["name"] = payload.get("name", "")
+            entry["locked"] = queue_ops.email_tail(pack, str(payload.get("body", "")))  # written by code; the desk edits what stands before it
+            opening = len(str(payload.get("body", ""))) - len(entry["locked"])
+            entry["opening_limit"] = max(min(400, pack["email"]["body_max"] - len(entry["locked"])), opening)
             entry["fields"] = [{"name": "subject", "text": str(payload.get("subject", "")), "limit": pack["email"]["subject_max"]},
                                {"name": "body", "text": str(payload.get("body", "")), "limit": pack["email"]["body_max"]}]
         else:
@@ -80,7 +83,7 @@ def act(con, pack, out_dir: Path, by: str, action: str, body: dict) -> dict:
     if action == "decide":
         verdict = {"approve": "approved", "reject": "rejected"}.get(body.get("decision"))
         ids = body.get("ids")
-        if not verdict or not isinstance(ids, list) or not ids or len(ids) > 500 or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        if not verdict or not isinstance(ids, list) or not ids or len(ids) > 500 or not all(isinstance(i, int) and not isinstance(i, bool) and 0 < i < 2**53 for i in ids):
             return {"ok": False, "message": "nothing to decide"}
         held = []
         if verdict == "approved" and not body.get("include_flagged"):  # a flagged draft is approved one at a time, on purpose
@@ -96,13 +99,15 @@ def act(con, pack, out_dir: Path, by: str, action: str, body: dict) -> dict:
         return {"ok": True, "message": message}
     if action == "edit":
         queue_id, fields = body.get("id"), body.get("fields")
-        if not isinstance(queue_id, int) or isinstance(queue_id, bool) or not isinstance(fields, dict) or len(fields) > 12:
+        if not isinstance(queue_id, int) or isinstance(queue_id, bool) or not 0 < queue_id < 2**53 or not isinstance(fields, dict) or len(fields) > 12:
             return {"ok": False, "message": "nothing to edit"}
         try:
             new_id = queue_ops.edit(con, pack, queue_id, by, fields)
         except queue_ops.EditRefused as exc:
             return {"ok": False, "message": f"Not saved: {exc}."}
-        return {"ok": True, "message": f"Saved as draft #{new_id}. It still needs approval.", "id": new_id}
+        except sqlite3.OperationalError:
+            return {"ok": False, "message": "Not saved: a run or a publish is using the memory file; try again when it has finished."}
+        return {"ok": True, "message": "Saved. The edited draft still needs approval.", "id": new_id}
     if action == "publish":
         try:
             result = queue_ops.publish(con, pack, out_dir)

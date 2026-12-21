@@ -61,7 +61,8 @@ class Run:
         """Who rejected this car's ads at this price, if that still stands. A rejection of one channel only counts
         while the other channels are live at that price; once nothing is live the car starts again."""
         rows = [q for q in self.con.execute("SELECT * FROM queue WHERE kind='ad' AND item_ids=? ORDER BY id DESC", (db.dumps([item_id]),))
-                if db.loads(q["payload"], {}).get("price") == current]
+                if db.loads(q["payload"], {}).get("price") == current
+                and not (q["status"] == "withdrawn" and (q["note"] or "").startswith("edited by "))]  # replaced by an edit: the edit stands for it
         latest = [q for q in rows if q["run_id"] == rows[0]["run_id"]] if rows else []
         turned = [q for q in latest if q["status"] == "rejected"]
         if turned and (len(turned) == len(latest) or any((a["price"] or "") == current for a in live)):
@@ -859,19 +860,7 @@ class Run:
         if plan["old_price"] is not None:
             own += " " + str(pack["copy"].get("vocabulary_price_drop", ""))
         known = validate.known_words(pack, own)
-        contexts = pack["feed"].get("number_contexts", {})
-        number_rules: dict[str, list[dict]] = {}
-        for value in prices:
-            number_rules.setdefault(str(value), []).append({"before": r"\$\s?"})
-        free = validate.numbers_in(" ".join([*plan["facts"], *(row.get(f, "") for f in pack["feed"]["title_fields"] if f not in contexts)]))
-        for field, options in contexts.items():
-            value = row.get(field, "")
-            if value.isdigit() and len(value) >= 3 and value not in free:
-                parts = pack["feed"]["title_fields"]
-                after = row.get(parts[parts.index(field) + 1], "").split(" ")[0] if field in parts[:-1] else ""
-                for option in validate.as_list(options):
-                    if isinstance(option, dict) and (after or "{next}" not in str(option)):
-                        number_rules.setdefault(value, []).append({k: str(v).replace("{next}", re.escape(after)) for k, v in option.items()})
+        number_rules = validate.number_rules(pack, row, prices, plan["facts"])
         for attempt in range(1, attempts + 1):
             if problems:
                 data["problems"] = problems

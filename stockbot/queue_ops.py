@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import csv
+import re
 from pathlib import Path
 
 from . import db, validate
+from .ingest import MAX_FIELD
 from .pack import Pack
 from .pipeline import blocking_alert, outbox_ids, sync_outbox
 
@@ -32,52 +34,274 @@ class EditRefused(ValueError):
     """An edit made at the desk that the rules do not allow. The draft stays as it was."""
 
 
+LOCKED = "the list, the reply line, the unsubscribe line and the business line are written by code and cannot be changed; edit the subject and the opening"
+
+
+PRICE_WORDS = re.compile(r"\b(free|thou|grand|thousand|hundred|million|dollars?|bucks?|cents?|half[- ]price|per (?:week|month|day)|weekly|monthly)\b", re.IGNORECASE)
+
+
+PRICE_TWISTS = {"from", "plus", "each", "over", "above", "under", "below", "about", "around", "approx", "approximately", "previously", "before",
+                "earlier", "was", "were", "deposit", "per", "weekly", "monthly", "excluding", "ex", "less", "off", "minus", "starting", "upwards"}
+
+
+def number_uses(parts) -> set[tuple[str, str]]:
+    """Every figure in the given texts as it is written. A person at the desk may reword a draft, but a number stays
+    the thing it was. A name with a digit in it ("CX-3", "183kW") may stand anywhere, as itself: ("cx3", "*").
+    A price is its exact written form: ("$16,880", "$"). A bare number keeps the word after it, read within one field:
+    ("114,888", "km"), ("2017", "mazda"), so the 3 of "CX-3" cannot become "3 km" and a year cannot become a price."""
+    uses = set()
+    for text in parts:
+        chunks = re.sub(r"#\w+", " ", text).split()  # hashtags have their own check
+        for i, chunk in enumerate(chunks):
+            if not any(ch.isdigit() for ch in chunk):
+                continue
+            core = chunk.lstrip("([\"'").rstrip(".,;:!?)]\"'")
+            if core.startswith("$"):
+                uses.add((core, "$"))
+            elif any(ch.isalpha() for ch in core):
+                uses.add((re.sub(r"[^a-z0-9]", "", core.lower()), "*"))
+            else:
+                word = re.match(r"[A-Za-z]+", chunks[i + 1]) if chunk.endswith(core[-1:]) and i + 1 < len(chunks) else None
+                uses.add((core, word.group(0).lower() if word else ""))
+    return uses
+
+
+def kept_numbers(before: list[str], after: list[str], price: int | None = None, earlier: set[int] = frozenset(),
+                 titles: list[list[str]] = ()) -> list[str]:
+    """What an edit may not do with figures. `before` is what the draft and the item's own name already said, one
+    text per field; `after` is the edited draft, one text per field; `titles` are the name parts of each item."""
+    old, new, problems = "\n".join(before), "\n".join(after), []
+
+    def in_its_name(core: str, follows: str) -> bool:
+        """A number that is part of the item's name may be used where the name is: "Silverado 1500 is ready" after
+        its make or model, "2017 CX-3" before another part of the name."""
+        for parts in titles:
+            tokens = " ".join(parts).split()
+            if core not in tokens:
+                continue
+            at = tokens.index(core)
+            if at == 0:
+                return bool(follows) and any(re.match(r"[A-Za-z]+", t) and re.match(r"[A-Za-z]+", t).group(0).lower() == follows for t in tokens[1:])
+            return len(re.findall(rf"(?<![\w,.]){re.escape(core)}(?![\w,])", new)) == len(
+                re.findall(rf"\b{re.escape(tokens[at - 1])}\s+{re.escape(core)}(?![\w,])", new, re.IGNORECASE))
+        return False
+
+    for core, kind in sorted(number_uses(after) - number_uses(before)):
+        if kind not in ("$", "*") and in_its_name(core, kind):
+            continue
+        shown = core if kind in ("$", "*", "") else f"{core} {kind}"
+        problems.append(f"a number must stay as the draft wrote it; '{shown}' is new")
+    for word in PRICE_WORDS.findall(new):
+        if not re.search(rf"\b{re.escape(word)}\b", old, re.IGNORECASE):
+            problems.append(f"'{word}' reads as a price or a payment, and those come from the feed only")
+    around = lambda text, figure: {(m.group(1) or "").lower() for m in re.finditer(rf"(?:([A-Za-z]+)[^A-Za-z0-9$]*)?{re.escape(figure)}(?!,?\d)", text)}
+    for value in earlier:  # the earlier price keeps the word that stood before it ("was $16,480"), or goes
+        figure = validate.money(value)
+        if new.count(figure) > old.count(figure) or around(new, figure) - around(old, figure) - {"was"}:
+            problems.append(f"the earlier price {figure} must stay worded as it was")
+    if price is not None:  # words put around the price can change what it means: "from", "plus", "each", "previously"
+        figure = validate.money(price)
+        def plain(text: str) -> str:  # "now $15,980, was $16,480": the words that lead into the earlier price belong to it
+            for value in earlier:
+                text = re.sub(rf"\(?\b(?:was|were|previously|down from|reduced from)\s+{re.escape(validate.money(value))}(?!,?\d)\)?", " ", text, flags=re.IGNORECASE)
+            return text
+        after_it = lambda text: {m.group(1).lower() for m in re.finditer(rf"{re.escape(figure)}(?!,?\d)[^A-Za-z0-9$.!?]*([A-Za-z]+)", text)}
+        fresh = (around(plain(new), figure) - around(plain(old), figure) - {""}) | (after_it(plain(new)) - after_it(plain(old)))
+        hard = sorted(w for w in fresh if w in PRICE_TWISTS)
+        if hard:
+            problems.append(f"'{hard[0]}' next to the price changes what the price means")
+        elif fresh:
+            problems.append(f"{validate.SOFT}: the wording around the price changed ('{sorted(fresh)[0]}')")
+    return problems
+
+
+def email_tail(pack: Pack, body: str) -> str:
+    """The part of a watch-list email that code wrote: the list of items with their prices, the closing line, the
+    unsubscribe line and the business line. A person at the desk may rewrite what stands before it, never this."""
+    for mark in ("\n\n- ", "\n\n" + pack["email"]["closing_line"], "\n\n" + pack["email"]["unsubscribe_line"]):
+        cut = body.find(mark)
+        if cut > 0:
+            return body[cut:]
+    return ""
+
+
+def _edited_ad(con, pack: Pack, row, payload: dict, fields: dict) -> tuple[dict, list[str]]:
+    spec = pack["channels"].get(row["channel"] or "")
+    if not spec:
+        raise EditRefused(f"the rules no longer list the channel '{row['channel']}'")
+    footer = pack.footer
+    old = {k: str(v) for k, v in (payload.get("fields") or {}).items()}
+    new = {}
+    for name, text in old.items():
+        value = fields.get(name, text)
+        if not isinstance(value, str):
+            raise EditRefused(f"{name} is not usable text")
+        if len(value) > MAX_FIELD:
+            raise EditRefused(f"{name} is longer than {MAX_FIELD} characters, the most one field can hold")
+        new[name] = validate.model_text(value, keep_newlines=spec["fields"].get(name, 0) > 200).strip()
+    if new == old:
+        raise EditRefused("nothing was changed")
+    for name, text in new.items():  # the business line: once, in its own field, with nothing but hashtags after it
+        count = text.lower().count(footer.lower())
+        if name != spec["footer_field"]:
+            if count:
+                raise EditRefused(f"the business line belongs in the {spec['footer_field']} only")
+            continue
+        if count != 1 or footer not in text:
+            raise EditRefused(f"the text must carry the business line exactly once, as the rules give it ('{footer}')")
+        head, after = text.split(footer)
+        if head and not (head.endswith("\n") if spec["fields"].get(name, 0) > 200 else head[-1].isspace()):
+            raise EditRefused("the business line stands on its own line")
+        if not head.strip():
+            raise EditRefused(f"{name} has no text of its own")
+        if head.strip()[-1] not in ".!?":
+            raise EditRefused(f"{name} must end with a full sentence before the business line")
+        if "#" in head and spec.get("max_hashtags") is not None:
+            raise EditRefused("hashtags go after the business line, not in the text")
+        if any(not validate.HASHTAG.match(word) for word in after.split()) or (after.strip() and spec.get("max_hashtags") is None):
+            raise EditRefused("only hashtags may follow the business line")
+    strip = lambda parts: "\n".join(parts.values()).replace(footer, " ")
+    before, after = strip(old), strip(new)
+    item = con.execute("SELECT data FROM items WHERE item_id=?", (payload.get("item_id"),)).fetchone()
+    data = db.loads(item["data"], {}) if item else {}
+    names = [str(data.get(f, "")) for f in pack["feed"]["title_fields"] if data.get(f)]
+    own = " ".join([*names, *(str(data.get(f, "")) for f in pack["feed"]["detail_fields"] if data.get(f))])
+    price = int(payload["price"]) if str(payload.get("price") or "").isdigit() else None
+    prices = set(validate.money_in(before)) | ({price} if price is not None else set())  # what the feed gave this draft
+    numbers = validate.numbers_in(before) | validate.numbers_in(own) | {str(v) for v in prices}
+    source = f"{before} {own}"
+    if payload.get("trigger") == "price_drop":
+        source += " " + str(pack["copy"].get("vocabulary_price_drop", ""))
+    found = validate.check_text(after, pack=pack, allowed_prices=prices, allowed_numbers=numbers, source=source, names=names)
+    found += validate.check_price_shown(after, pack=pack, price=price)
+    earlier = prices - {price}
+    if payload.get("trigger") == "price_drop" and price is not None and len(earlier) == 1:
+        found += validate.check_price_drop_wording(after, next(iter(earlier)), price)
+    bare = lambda parts: [text.replace(footer, " ") for text in parts.values()]
+    found += kept_numbers([*bare(old), " ".join(names)], bare(new), price, earlier, [names])
+    rules = validate.number_rules(pack, data, prices)
+    was = validate.check_number_use(before, rules)
+    found += [p for p in validate.check_number_use(after, rules) if p not in was]
+    known = validate.known_words(pack, source)
+    had = {t.lower() for t in re.findall(r"#\w+", before)}
+    for tag in re.findall(r"#\w+", after):
+        if tag.lower() in had:
+            continue
+        if known is not None and not validate.hashtag_ok(tag, known, numbers):
+            found.append(f"the hashtag {tag} is not made of words from the data")
+        elif {run for run in re.findall(r"\d+", tag)} & {str(v) for v in prices}:
+            found.append(f"the hashtag {tag} carries a price; prices stand in the text, as the feed gave them")
+    changed = dict(payload)
+    changed["fields"] = new
+    changed["characters"] = {k: len(v) for k, v in new.items()}
+    return changed, found
+
+
+def _edited_email(con, pack: Pack, row, payload: dict, fields: dict) -> tuple[dict, list[str]]:
+    rules = pack["email"]
+    old_subject, old_body = str(payload.get("subject") or ""), str(payload.get("body") or "")
+    tail = email_tail(pack, old_body)
+    if not tail:
+        raise EditRefused("this email has no part a person can edit")
+    subject, body = fields.get("subject", old_subject), fields.get("body", old_body)
+    if not isinstance(subject, str) or not isinstance(body, str) or len(subject) > MAX_FIELD or len(body) > MAX_FIELD:
+        raise EditRefused("the email is not usable text")
+    body = body.replace("\r\n", "\n").rstrip()
+    if not body.endswith(tail):
+        raise EditRefused(LOCKED)
+    subject = validate.model_text(subject, keep_newlines=False).strip()
+    intro, old_intro = validate.model_text(body[:len(body) - len(tail)]).strip(), old_body[:len(old_body) - len(tail)]
+    if subject == old_subject and intro == old_intro:
+        raise EditRefused("nothing was changed")
+    budget = min(400, rules["body_max"] - len(tail))
+    if not subject:
+        raise EditRefused("the subject is empty")
+    if len(subject) > rules["subject_max"]:
+        raise EditRefused(f"the subject is {len(subject)} characters and the limit is {rules['subject_max']}")
+    if not intro:
+        raise EditRefused("the opening is empty")
+    if len(intro) > max(budget, len(old_intro)):
+        raise EditRefused(f"the opening is {len(intro)} characters and the limit is {max(budget, len(old_intro))}")
+    if intro[-1] not in ".!?:":
+        raise EditRefused("the opening must end with a full sentence")
+    lines = [line.strip().lstrip("\"'\u201c\u2018") for line in intro.split("\n")[1:] if line.strip()]
+    if any(not re.match(r"[A-Za-z]{2,}|[AaI]\b", line) for line in lines):
+        raise EditRefused("every line of the opening is a plain sentence; code writes the list")
+    labels = [re.split(r"[.!?]\s", line.split(":")[0])[-1] for line in lines if re.search(r":\s*\S", line)]
+    if intro.split("\n")[0].strip() != old_intro.strip().split("\n")[0].strip():
+        raise EditRefused(f"the greeting stays as it is ('{old_intro.strip().splitlines()[0]}')")
+    if len(intro.split("\n")) > len(old_intro.strip().split("\n")) + 4:
+        raise EditRefused("the opening is a few lines at most, so the list stays in view")
+    if rules["unsubscribe_line"] in intro or pack.footer.lower() in f"{subject}\n{intro}".lower():
+        raise EditRefused(LOCKED)
+    titles = []
+    for item_id in db.loads(row["item_ids"], []):
+        item = con.execute("SELECT data FROM items WHERE item_id=?", (item_id,)).fetchone()
+        data = db.loads(item["data"], {}) if item else {}
+        titles.append([str(data.get(f, "")) for f in pack["feed"]["title_fields"] if data.get(f)])
+    first = str(payload.get("name") or "").split()[0] if str(payload.get("name") or "").strip() else "there"
+    names = [*(n for parts in titles for n in parts), first]
+    before, written = f"{old_subject}\n{old_intro}", f"{subject}\n{intro}"
+    source = " ".join([before, first, *(" ".join(parts) for parts in titles), str(pack["copy"].get("vocabulary_email", ""))])
+    numbers = validate.numbers_in(before) | validate.numbers_in(" ".join(" ".join(parts) for parts in titles))
+    found = validate.check_text(written, pack=pack, allowed_prices=set(), allowed_numbers=numbers, source=source, names=names)
+
+    def own_hits(text: str) -> list[str]:  # the opening names no price, finance or contact detail: code adds the items and prices
+        for name in sorted({n for n in names if len(n) >= 2}, key=len, reverse=True):
+            text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", " ", text, flags=re.IGNORECASE)
+        return [hit.group(0) for hit in (pattern.search(text) for pattern in pack.patterns("email", "banned_patterns")) if hit]
+
+    named = {t.lower() for parts in titles for t in " ".join(parts).split() if len(t) >= 3}
+    if any(re.search(r"\d", label) or named & set(label.lower().split()) for label in labels):  # "Mazda CX-3: ..." reads as a list line
+        raise EditRefused("every line of the opening is a plain sentence; code writes the list")
+    found += kept_numbers([old_subject, old_intro, *(" ".join(parts) for parts in titles)], [subject, intro], titles=titles)
+    was = own_hits(before)
+    found += [f"not allowed in the part a person writes (code adds the {pack.noun}s and prices): '{h}'" for h in own_hits(written) if h not in was]
+    changed = dict(payload)
+    changed.update(subject=subject, body=intro + tail)
+    return changed, found
+
+
 def edit(con, pack: Pack, queue_id: int, by: str, fields: dict) -> int:
     """A person rewrites a pending draft. The stored draft is never changed: it is withdrawn and the edited text becomes
-    a new pending draft, after the same rule checks a model-written draft gets. Returns the id of the new draft."""
+    a new pending draft, after the checks a model-written draft gets, with the draft being replaced as the proof of
+    what the data says: the same price, no number it did not have, the dealer line in its place. In an email only the
+    subject and the opening can change; the list with the prices stays as code wrote it. Wording that code cannot check
+    against the data adds the flag unverified_wording, so a plain approve-all leaves the draft out.
+    Returns the id of the new draft."""
     if not by.strip():
         raise ValueError("an edit must name who made it")
     row = con.execute("SELECT * FROM queue WHERE id=?", (queue_id,)).fetchone()
     if not row or row["status"] != "pending" or row["kind"] not in ("ad", "email"):
         raise EditRefused("only a draft that is still waiting can be edited")
     payload = db.loads(row["payload"], {})
-    is_ad = row["kind"] == "ad"
-    old = {k: str(v) for k, v in (payload.get("fields") or {}).items()} if is_ad else {k: str(payload.get(k) or "") for k in ("subject", "body")}
-    new = {}
-    for name, text in old.items():
-        value = fields.get(name, text)
-        if not isinstance(value, str) or len(value) > 6000:
-            raise EditRefused(f"{name} is not usable text")
-        new[name] = validate.model_text(value, keep_newlines="\n" in text or len(text) > 120).strip()
-    if new == old:
-        raise EditRefused("nothing was changed")
-    before, after = " ".join(old.values()), " ".join(new.values())
-    odd = validate.unexpected_characters(after, before)
-    if odd:
-        raise EditRefused(f"the text holds characters that are not allowed ({odd[0]})")
-    known = set(validate.money_in(before))
-    extra = [m for m in validate.money_in(after) if m not in known]
-    if extra:  # a price comes from the feed, never from the desk
-        raise EditRefused(f"${extra[0]:,} is not a price this draft had; prices come from the stock feed")
-    changed = dict(payload)
-    if is_ad:
-        changed["fields"] = new
-    else:
-        changed.update(new)
-    item = con.execute("SELECT data FROM items WHERE item_id=?", (payload.get("item_id"),)).fetchone() if is_ad else None
+    changed, found = (_edited_ad if row["kind"] == "ad" else _edited_email)(con, pack, row, payload, fields)
+    hard = [p for p in found if not validate.is_soft(p)]
+    if hard:
+        raise EditRefused(hard[0])
+    item = con.execute("SELECT data FROM items WHERE item_id=?", (payload.get("item_id"),)).fetchone() if row["kind"] == "ad" else None
     problem = validate.breaks_rules(pack, row["kind"], row["channel"], changed, db.loads(item["data"], {}) if item else None)
     if problem:
         raise EditRefused(problem)
+    flags = db.loads(row["flags"], [])
+    if len(found) > len(hard) and "unverified_wording" not in flags:
+        flags.append("unverified_wording")
+    who = by.strip()
+    reason, _, editors = row["reason"].partition(" · edited by ")
+    people = [e for e in editors.split(", ") if e]
+    reason = f"{reason} · edited by {', '.join(people + [who] if who not in people else people)}"
     con.execute("SAVEPOINT desk_edit")
     try:
         cur = con.execute(
             "INSERT INTO queue(run_id, kind, item_ids, channel, recipient, payload, reason, flags, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (row["run_id"], row["kind"], row["item_ids"], row["channel"], row["recipient"], db.dumps(changed),
-             row["reason"].split(" · edited by ")[0] + f" · edited by {by.strip()}", row["flags"], "pending", db.now()))
+            (row["run_id"], row["kind"], row["item_ids"], row["channel"], row["recipient"], db.dumps(changed), reason, db.dumps(flags), "pending", db.now()))
         done = con.execute("UPDATE queue SET status='withdrawn', note=? WHERE id=? AND status='pending'",
-                           (f"edited by {by.strip()}: replaced by #{cur.lastrowid}", queue_id))
+                           (f"edited by {who}: replaced by #{cur.lastrowid}", queue_id))
         if not done.rowcount:
             raise EditRefused("only a draft that is still waiting can be edited")
+        note = "; flagged, because code could not check its new wording against the data" if len(found) > len(hard) else ""
+        con.execute("INSERT INTO decisions(run_id, subject, action, reason) VALUES (?,?,?,?)",
+                    (row["run_id"], f"queue #{queue_id}", "edit", f"{who} edited this draft at the desk; #{cur.lastrowid} replaces it and still needs approval{note}"))
     except Exception:
         con.execute("ROLLBACK TO desk_edit")
         con.execute("RELEASE desk_edit")

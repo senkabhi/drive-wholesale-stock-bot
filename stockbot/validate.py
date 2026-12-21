@@ -40,7 +40,7 @@ def plain_script(text: str) -> bool:
     return all(ord(ch) < 0x250 or ch in ALLOWED_PUNCTUATION for ch in text or "")
 
 
-SPACED = re.compile(r"(?<![A-Za-z])(?:[A-Za-z][\s.\-_*]{1,3}){3,}[A-Za-z](?![A-Za-z])")
+SPACED = re.compile(r"(?<![A-Za-z])(?:[A-Za-z][^A-Za-z0-9]{1,8}){3,}[A-Za-z](?![A-Za-z])")
 
 
 def check_number_use(text: str, rules: dict[str, list[dict]]) -> list[str]:
@@ -64,6 +64,26 @@ def check_number_use(text: str, rules: dict[str, list[dict]]) -> list[str]:
         if options and not any(fits(rule, plain[:hit.start()], plain[hit.end():]) for rule in options):
             problems.append(f"the number {hit.group(0)} is used as something other than what it is in the data")
     return problems[:3]
+
+
+def number_rules(pack: Pack, row: dict, prices, facts=()) -> dict[str, list[dict]]:
+    """Where each number from an item's data may stand in copy (see check_number_use): a price after "$", and whatever
+    the rules file says for fields such as the year or the kilometres."""
+    feed = pack["feed"]
+    contexts = feed.get("number_contexts", {})
+    rules: dict[str, list[dict]] = {}
+    for value in prices:
+        rules.setdefault(str(value), []).append({"before": r"\$\s?"})
+    free = numbers_in(" ".join([*facts, *(str(row.get(f, "")) for f in feed["title_fields"] if f not in contexts)]))
+    for field, options in contexts.items():
+        value = str(row.get(field, ""))
+        if value.isdigit() and len(value) >= 3 and value not in free:
+            parts = feed["title_fields"]
+            after = str(row.get(parts[parts.index(field) + 1], "")).split(" ")[0] if field in parts[:-1] else ""
+            for option in as_list(options):
+                if isinstance(option, dict) and (after or "{next}" not in str(option)):
+                    rules.setdefault(value, []).append({k: str(v).replace("{next}", re.escape(after)) for k, v in option.items()})
+    return rules
 
 
 def as_dict(value) -> dict:

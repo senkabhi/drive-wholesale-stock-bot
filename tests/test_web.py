@@ -30,6 +30,9 @@ def test_three_runs_with_memory_carried_by_the_browser():
     three = go(two["bundle"], action="run", day="day2_no_feed")
     assert not three["ok"] and three["exit_code"] == 2 and "ALERT" in three["console"]
     assert three["state"]["counts"] == two["state"]["counts"] and three["state"]["blocked"]
+    assert "stock_feed.csv" in three["state"]["blocked"] and "/tmp" not in three["state"]["blocked"] and "/var/" not in three["state"]["blocked"]
+    again = go(three["bundle"], action="run", day="day2")  # a good run clears the alert, so the visitor can publish again
+    assert again["ok"] and not again["state"]["blocked"]
 
 
 def test_missing_feed_as_the_very_first_run_stops_cleanly():

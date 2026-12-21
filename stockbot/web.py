@@ -62,7 +62,7 @@ def pack_state(work: Path) -> str:
                 archive.write(path, name)
     data = raw.getvalue()
     if len(data) > MAX_STATE:
-        raise BadState("this demo has grown too large; reset it to start again")
+        raise BadState("this demo has grown too large; press Start over to begin again")
     sig = hmac.new(_secret(), data, hashlib.sha256).hexdigest()
     return f"v1.{base64.urlsafe_b64encode(data).decode()}.{sig}"
 
@@ -108,7 +108,7 @@ def run(work: Path, pack, config: dict, body: dict) -> dict:
         if not secrets.compare_digest(str(body.get("code") or "").encode(), code.encode()):
             return {"ok": False, "message": "That access code is not right. The offline stand-in needs no code."}
         if meta["real_runs"] >= MAX_REAL_RUNS:
-            return {"ok": False, "message": f"This demo has used its {MAX_REAL_RUNS} real runs. Reset the demo to start again."}
+            return {"ok": False, "message": f"This demo has used its {MAX_REAL_RUNS} real runs. Press Start over to begin again."}
         from .llm import ClaudeLLM
         factory = lambda: ClaudeLLM(config)
     else:
@@ -137,6 +137,13 @@ def run(work: Path, pack, config: dict, body: dict) -> dict:
     message = (f"Run finished with {engine} (exit code 0)." if code == 0
                else f"Run stopped with an alert (exit code {code}). Nothing was drafted or published by it.")
     return {"ok": code == 0, "message": message, "console": text[-6000:], "exit_code": code}
+
+
+def tidy(text):
+    """A visitor never needs this server's scratch folders: 'stock_feed.csv is missing' says it without the path."""
+    for base in {tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir())}:
+        text = re.sub(re.escape(base) + r"/[^/\s]+/", "", text or "")
+    return text
 
 
 def handle(body: dict) -> dict:
@@ -177,6 +184,8 @@ def handle(body: dict) -> dict:
             con = db.connect(db_path)
             try:
                 result["state"] = ui.state(con, pack, out_dir, BY)
+                if result["state"]["blocked"]:
+                    result["state"]["blocked"] = tidy(result["state"]["blocked"])
             finally:
                 con.close()
         if any(p.is_file() for p in work.rglob("*")):
@@ -247,7 +256,7 @@ class Handler(BaseHTTPRequestHandler):
 
 WATCH, STARTED = False, 0
 RELOAD = ("let v=null;setInterval(async()=>{try{const d=await(await fetch('/__dev')).json();"
-          "if(v&&d.v!==v&&!document.querySelector('textarea,.reject'))location.reload();v=v||d.v;}catch(e){}},700);")
+          "if(v&&d.v!==v&&!document.querySelector('textarea,.copy.editing,.acts input'))location.reload();v=v||d.v;}catch(e){}},700);")
 
 
 def watch_code(args: list[str]) -> None:

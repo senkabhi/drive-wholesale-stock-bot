@@ -1,6 +1,6 @@
 # Run #1: 2026-12-21
 
-Status: completed. Data: `data/day1`. Started 2026-12-21T14:45:27+00:00, finished 2026-12-21T14:47:20+00:00.
+Status: completed. Data: `data/day1`. Started 2026-12-21T17:25:41+00:00, finished 2026-12-21T17:27:26+00:00.
 
 ## Decisions, one line each
 
@@ -28,7 +28,7 @@ Status: completed. Data: `data/day1`. Started 2026-12-21T14:45:27+00:00, finishe
 | W-1 Amy C. | match | 10636 2023 MG ZST Essence fits 'small SUV' (MG ZST is a small SUV.); $19,980 is within $20,000 |
 | W-3 Cara E. | match | PROMO5 2025 Chevrolet Silverado 1500 ZR2 fits 'full-size ute' (Silverado 1500 is a full-size pickup/ute.); price on application, so the email says so and makes no budget claim |
 | W-4 Dan F. | match | 10609 2021 Land Rover Range Rover Sport DI6 183kW SE fits 'luxury SUV' (Range Rover Sport is a luxury SUV.); $68,880 is within $75,000 |
-| W-5 Amy C. | skip | no new car fits 'compact SUV': 10628: CX-3 is a subcompact/light SUV, smaller than compact class.; 10636: ZST is a subcompact/light SUV, smaller than compact class.; 10609: Range Rover Sport is a larg… |
+| W-5 Amy C. | skip | 10510 2024 KGM Torres Adventure J116 fits 'compact SUV' but $24,880 is over the $20,000 limit |
 | W-1 Amy C.; W-5 Amy C. | email | one email about 10628, 10636 queued for approval |
 | W-3 Cara E. | email | one email about PROMO5 queued for approval |
 | W-4 Dan F. | email | one email about 10609 queued for approval |
@@ -51,44 +51,44 @@ Status: completed. Data: `data/day1`. Started 2026-12-21T14:45:27+00:00, finishe
   why: new to the feed, available, 18 photos, $16,880
   title (44 chars):
     2017 Mazda CX-3 Maxx DK, 114,888 km, $16,880
-  description (295 chars):
-    New in stock. 2017 Mazda CX-3 Maxx DK with 114,888 km on the odometer. Price $16,880. One owner. Full service history. Reversing camera. Finance and warranty available. Australia wide delivery available. Message or call Drive Wholesale to book a test drive.
+  description (314 chars):
+    2017 Mazda CX-3 Maxx DK. 114,888 km on the odometer. Price $16,880. One owner, full service history and reversing camera. New in stock at our Arundel yard. Finance and warranty available. Australia wide delivery available. Message or call Drive Wholesale to book a test drive.
     
     Drive Wholesale, Arundel. DL 3337856
 
 #2 [pending] ad · instagram · 10628 2017 Mazda CX-3 Maxx DK
   why: new to the feed, available, 18 photos, $16,880
-  caption (321 chars):
-    New in stock. 2017 Mazda CX-3 Maxx DK with 114,888 km on the odometer. Price $16,880. One owner, full service history and reversing camera. Finance and warranty available. Message or call Drive Wholesale to book a test drive.
+  caption (328 chars):
+    2017 Mazda CX-3 Maxx DK. 114,888 km. $16,880. One owner, full service history and reversing camera. New in stock at Arundel, Gold Coast. Finance and warranty available. Message or call Drive Wholesale to book a test drive.
     
     Drive Wholesale, Arundel. DL 3337856
     
-    #mazdacx3 #mazda #cx3 #goldcoastcars #goldcoast #arundel
+    #mazdacx3 #mazda #cx3 #goldcoastcars #arundel #goldcoast #usedcars
 
 #3 [pending] ad · meta_ad · 10628 2017 Mazda CX-3 Maxx DK
   why: new to the feed, available, 18 photos, $16,880
   primary_text (115 chars):
-    2017 Mazda CX-3 Maxx DK. 114,888 km. $16,880. One owner, full service history. Drive Wholesale, Arundel. DL 3337856
-  headline (33 chars):
-    2017 Mazda CX-3 Maxx DK. $16,880.
+    2017 Mazda CX-3 Maxx DK, 114,888 km, $16,880. One owner, full service history. Drive Wholesale, Arundel. DL 3337856
+  headline (39 chars):
+    2017 Mazda CX-3, $16,880. New in stock.
 
 #4 [pending] ad · marketplace · 10636 2023 MG ZST Essence
   why: new to the feed, available, 22 photos, $19,980
   title (39 chars):
     2023 MG ZST Essence, 47,450 km, $19,980
-  description (306 chars):
-    2023 MG ZST Essence. 47,450 km. Price $19,980. New in stock at our Arundel yard on the Gold Coast. Balance of factory warranty. Panoramic roof. Finance available. Australia wide delivery available. Message or call Drive Wholesale to book a test drive or an inspection.
+  description (322 chars):
+    2023 MG ZST Essence. 47,450 km on the odometer. Price $19,980. Balance of factory warranty. Panoramic roof. New in stock at our Arundel yard on the Gold Coast. Finance available. Australia wide delivery available. Message or call Drive Wholesale to book a test drive or find out more.
     
     Drive Wholesale, Arundel. DL 3337856
 
 #5 [pending] ad · instagram · 10636 2023 MG ZST Essence
   why: new to the feed, available, 22 photos, $19,980
-  caption (320 chars):
-    2023 MG ZST Essence. 47,450 km. $19,980. New in stock at our Arundel yard on the Gold Coast. Panoramic roof. Balance of factory warranty. Finance available. Message or call Drive Wholesale to book a test drive.
+  caption (263 chars):
+    2023 MG ZST Essence. 47,450 km. $19,980. Balance of factory warranty. Panoramic roof. New in stock at our Arundel yard. Finance available. Message or call us to book a test drive.
     
     Drive Wholesale, Arundel. DL 3337856
     
-    #mgzst #mgzstessence #goldcoastcars #arundel #goldcoast #usedcars #qld
+    #mgzst #mgzstessence #mg #goldcoast #arundel
 
 #6 [pending] ad · meta_ad · 10636 2023 MG ZST Essence
   why: new to the feed, available, 22 photos, $19,980
@@ -101,110 +101,110 @@ Status: completed. Data: `data/day1`. Started 2026-12-21T14:45:27+00:00, finishe
   why: price dropped from $16,480 to $15,980: $500 meets the $500 threshold
   title (46 chars):
     2019 Mitsubishi ASX ES XD, 107,849 km, $15,980
-  description (309 chars):
-    2019 Mitsubishi ASX ES XD with 107,849 km on the clock. Price reduced. Now $15,980, was $16,480. Tidy, and it comes with two keys. Finance and warranty available. Australia wide delivery available. Message or call the Drive Wholesale team to book a test drive in Arundel.
+  description (274 chars):
+    2019 Mitsubishi ASX ES XD with 107,849 km on the odometer. Price reduced to $15,980, was $16,480. Tidy, with two keys. Finance and warranty available. Located in Arundel, Gold Coast. Message or call Drive Wholesale to book a test drive.
     
     Drive Wholesale, Arundel. DL 3337856
 
 #8 [pending] ad · instagram · 10404 2019 Mitsubishi ASX ES XD
   why: price dropped from $16,480 to $15,980: $500 meets the $500 threshold
-  caption (351 chars):
-    2019 Mitsubishi ASX ES XD. 107,849 km. Price dropped to $15,980, was $16,480. Tidy, with two keys. Finance and warranty available. Australia wide delivery available. Message or call Drive Wholesale to book a test drive in Arundel.
+  caption (261 chars):
+    2019 Mitsubishi ASX ES XD. 107,849 km. Now $15,980, was $16,480. Tidy, with two keys. Finance and warranty available. Message or call Drive Wholesale to find out more.
     
     Drive Wholesale, Arundel. DL 3337856
     
-    #mitsubishiasx #mitsubishi #asx #arundel #goldcoast #goldcoastcars #usedcars #suv
+    #mitsubishiasx #asx #goldcoastcars #arundel #goldcoast
 
 #9 [pending] ad · meta_ad · 10404 2019 Mitsubishi ASX ES XD
   why: price dropped from $16,480 to $15,980: $500 meets the $500 threshold
-  primary_text (117 chars):
-    2019 Mitsubishi ASX ES XD, 107,849 km. Now $15,980, was $16,480. Tidy, two keys. Drive Wholesale, Arundel. DL 3337856
-  headline (25 chars):
-    Price reduced to $15,980.
+  primary_text (120 chars):
+    2019 Mitsubishi ASX ES XD, 107,849 km. Now $15,980, was $16,480. Finance available. Drive Wholesale, Arundel. DL 3337856
+  headline (34 chars):
+    Mitsubishi ASX reduced to $15,980.
 
 #10 [pending] ad · marketplace · 10609 2021 Land Rover Range Rover Sport DI6 183kW SE
   why: new to the feed, available, 25 photos, $68,880
   flags: feed_text_suspicious
   title (67 chars):
     2021 Land Rover Range Rover Sport DI6 183kW SE, 105,141 km, $68,880
-  description (295 chars):
-    2021 Land Rover Range Rover Sport DI6 183kW SE. New in stock at our Arundel yard. 105,141 km on the odometer. Immaculate. Price $68,880. Finance and warranty available. Delivery available Australia wide. Message or call Drive Wholesale to book a test drive.
+  description (297 chars):
+    2021 Land Rover Range Rover Sport DI6 183kW SE. New in stock at our yard in Arundel, Gold Coast. 105,141 km on the odometer. Immaculate. Price $68,880. Finance and warranty available. Australia wide delivery available. Message or call us to book a test drive.
     
     Drive Wholesale, Arundel. DL 3337856
 
 #11 [pending] ad · instagram · 10609 2021 Land Rover Range Rover Sport DI6 183kW SE
   why: new to the feed, available, 25 photos, $68,880
   flags: feed_text_suspicious
-  caption (399 chars):
-    2021 Land Rover Range Rover Sport DI6 183kW SE. New in stock at our Arundel yard on the Gold Coast. 105,141 km on the odometer. Immaculate. Price $68,880. Finance and warranty available. Delivery available Australia wide. Message or call Drive Wholesale to book a test drive.
+  caption (388 chars):
+    2021 Land Rover Range Rover Sport DI6 183kW SE. New in stock at our yard in Arundel, Gold Coast. 105,141 km on the odometer. Immaculate. Price $68,880. Finance and warranty available. Australia wide delivery available. Message or call us to book a test drive.
     
     Drive Wholesale, Arundel. DL 3337856
     
-    #rangeroversport #landrover #rangerover #goldcoastcars #arundel #goldcoast #usedcars
+    #landrover #rangeroversport #rangerover #goldcoast #arundel #goldcoastcars #usedcars #qld
 
 #12 [pending] ad · meta_ad · 10609 2021 Land Rover Range Rover Sport DI6 183kW SE
   why: new to the feed, available, 25 photos, $68,880
   flags: feed_text_suspicious
-  primary_text (115 chars):
-    2021 Range Rover Sport SE, 105,141 km, $68,880. Immaculate. Finance available. Drive Wholesale, Arundel. DL 3337856
-  headline (35 chars):
-    Range Rover Sport $68,880. Call us.
+  primary_text (118 chars):
+    2021 Range Rover Sport DI6 183kW SE, 105,141 km, $68,880. Immaculate. Message us. Drive Wholesale, Arundel. DL 3337856
+  headline (37 chars):
+    2021 Range Rover Sport, new in stock.
 
 #13 [pending] ad · marketplace · PROMO5 2025 Chevrolet Silverado 1500 ZR2
   why: new to the feed, available, 30 photos, Enquire for price
   title (63 chars):
     2025 Chevrolet Silverado 1500 ZR2, 12,854 km, Enquire for price
-  description (315 chars):
-    2025 Chevrolet Silverado 1500 ZR2. ZR2 with tech pack. 12,854 km on the odometer. Enquire for price. New in stock at our Arundel yard on the Gold Coast. Finance and warranty available. Australia wide delivery available. Message or call us to book a test drive or find out more.
+  description (316 chars):
+    2025 Chevrolet Silverado 1500 ZR2. 12,854 km on the clock. ZR2 with tech pack. New in stock at our Arundel yard. Enquire for price. Finance and warranty available. Australia wide delivery available. Message or call the Drive Wholesale team to book a test drive or find out more.
     
     Drive Wholesale, Arundel. DL 3337856
 
 #14 [pending] ad · instagram · PROMO5 2025 Chevrolet Silverado 1500 ZR2
   why: new to the feed, available, 30 photos, Enquire for price
-  caption (354 chars):
-    2025 Chevrolet Silverado 1500 ZR2. ZR2 with tech pack. 12,854 km on the odometer. Enquire for price. New in stock at our Arundel yard on the Gold Coast. Finance and warranty available. Message or call us to book a test drive.
+  caption (434 chars):
+    2025 Chevrolet Silverado 1500 ZR2. 12,854 km on the clock. ZR2 with tech pack. New in stock at our Arundel yard on the Gold Coast. Enquire for price. Finance and warranty available. Australia wide delivery available. Message or call the Drive Wholesale team to book a test drive or find out more.
     
     Drive Wholesale, Arundel. DL 3337856
     
-    #chevroletsilverado #silverado #silveradozr2 #zr2 #goldcoastcars #goldcoast #arundel #ute
+    #chevroletsilverado #silveradozr2 #silverado1500 #zr2 #goldcoastcars #arundel #goldcoast #usedcars
 
 #15 [pending] ad · meta_ad · PROMO5 2025 Chevrolet Silverado 1500 ZR2
   why: new to the feed, available, 30 photos, Enquire for price
-  primary_text (120 chars):
-    2025 Chevrolet Silverado 1500 ZR2, 12,854 km. Enquire for price. Finance available. Drive Wholesale, Arundel. DL 3337856
+  primary_text (121 chars):
+    2025 Chevrolet Silverado 1500 ZR2, 12,854 km. ZR2 with tech pack. Enquire for price. Drive Wholesale, Arundel. DL 3337856
   headline (33 chars):
-    Silverado 1500 ZR2, new in stock.
+    Silverado ZR2. Enquire for price.
 
 #16 [pending] ad · marketplace · 10510 2024 KGM Torres Adventure J116
   why: new to the feed, available, 12 photos, $24,880
   title (46 chars):
     2024 KGM Torres Adventure J116, 25 km, $24,880
-  description (318 chars):
-    2024 KGM Torres Adventure J116. Showing 25 km on the odometer. Delivery km. Price $24,880. New in stock at our Arundel yard on the Gold Coast. Finance and warranty available. Australia wide delivery available. Message or call Drive Wholesale to book a test drive or find out more.
+  description (276 chars):
+    New in stock: 2024 KGM Torres Adventure J116 SUV. 25 km on the odometer. Delivery km. Price $24,880. Finance and warranty available. Australia wide delivery available. Message or call Drive Wholesale to book a test drive or find out more.
     
     Drive Wholesale, Arundel. DL 3337856
 
 #17 [pending] ad · instagram · 10510 2024 KGM Torres Adventure J116
   why: new to the feed, available, 12 photos, $24,880
-  caption (345 chars):
-    2024 KGM Torres Adventure J116. Showing 25 km. Delivery km. Price $24,880. New in stock at our Arundel yard on the Gold Coast. Finance and warranty available. Australia wide delivery available. Message or call Drive Wholesale to book a test drive.
+  caption (323 chars):
+    New in stock: 2024 KGM Torres Adventure J116. 25 km on the odometer. Delivery km. $24,880. Finance and warranty available. Australia wide delivery available. Message or call Drive Wholesale to book a test drive.
     
     Drive Wholesale, Arundel. DL 3337856
     
-    #kgmtorres #kgm #torres #goldcoast #arundel #goldcoastcars
+    #kgmtorres #torresadventure #kgm #goldcoastcars #arundel #goldcoast #suv
 
 #18 [pending] ad · meta_ad · 10510 2024 KGM Torres Adventure J116
   why: new to the feed, available, 12 photos, $24,880
   primary_text (116 chars):
-    2024 KGM Torres Adventure J116, 25 km, $24,880. Finance and warranty available. Drive Wholesale, Arundel. DL 3337856
-  headline (33 chars):
-    KGM Torres, delivery km, $24,880.
+    2024 KGM Torres Adventure J116, 25 km. $24,880. Finance and warranty available. Drive Wholesale, Arundel. DL 3337856
+  headline (39 chars):
+    KGM Torres $24,880. Call or message us.
 
 #19 [pending] email · to Amy C. <amy.c@example.com> · about 10628, 10636
   why: opted in, not unsubscribed, not contacted before about 10628, 10636; one email for this run
-  subject: 2017 Mazda CX-3 Maxx DK and 2023 MG ZST Essence now in stock
-  body (452 chars):
-    Hi Amy, good news. You asked us to watch for a "small SUV", and these have just arrived at our Arundel yard:
+  subject: 2017 Mazda CX-3 Maxx DK and 2023 MG ZST Essence new in stock
+  body (478 chars):
+    Hi Amy, you asked us to watch for "small SUV". Good news, these cars have arrived and match what you asked for. See the details below.
     
     - 2017 Mazda CX-3 Maxx DK (114,888 km): $16,880. One owner. Full service history. Reversing camera.
     - 2023 MG ZST Essence (47,450 km): $19,980. Balance of factory warranty. Panoramic roof.
@@ -216,11 +216,11 @@ Status: completed. Data: `data/day1`. Started 2026-12-21T14:45:27+00:00, finishe
 
 #20 [pending] email · to Cara E. <cara.e@example.com> · about PROMO5
   why: opted in, not unsubscribed, not contacted before about PROMO5; one email for this run
-  subject: 2025 Chevrolet Silverado 1500 ZR2 now in stock at Drive Wholesale
-  body (376 chars):
+  subject: New in stock: 2025 Chevrolet Silverado 1500 ZR2
+  body (388 chars):
     Hi Cara,
     
-    Good news. You asked us to watch for a "full-size ute", and one has just arrived in our Arundel yard. Here are the details:
+    Good news. A ute that matches what you asked us to watch for, a "full-size ute", has arrived at our Arundel yard. Here are the details:
     
     - 2025 Chevrolet Silverado 1500 ZR2 (12,854 km): Enquire for price. ZR2 with tech pack.
     
@@ -232,11 +232,11 @@ Status: completed. Data: `data/day1`. Started 2026-12-21T14:45:27+00:00, finishe
 #21 [pending] email · to Dan F. <dan.f@example.com> · about 10609
   why: opted in, not unsubscribed, not contacted before about 10609; one email for this run
   flags: feed_text_suspicious
-  subject: 2021 Land Rover Range Rover Sport DI6 183kW SE now in stock
-  body (377 chars):
+  subject: 2021 Land Rover Range Rover Sport DI6 183kW SE new in stock
+  body (358 chars):
     Hi Dan,
     
-    Good news. A car that matches what you asked us to watch for is new in stock at Drive Wholesale in Arundel. Here are the details:
+    You asked us to watch for a "luxury SUV", and this has just arrived in our Arundel yard. Here are the details:
     
     - 2021 Land Rover Range Rover Sport DI6 183kW SE (105,141 km): $68,880. Immaculate.
     
@@ -250,7 +250,7 @@ Status: completed. Data: `data/day1`. Started 2026-12-21T14:45:27+00:00, finishe
 
 | Role | Calls | Input | Output | Cache write | Cache read | Cost US$ |
 |---|---|---|---|---|---|---|
-| analyst | 2 | 1200 | 1631 | 1515 | 0 | 0.0450 |
-| writer | 9 | 2410 | 9153 | 6443 | 23077 | 0.2295 |
-| reviewer | 9 | 5442 | 518 | 2455 | 19640 | 0.0483 |
-| total | 20 | 62182 | 11302 | | | 0.3228 |
+| analyst | 2 | 1200 | 1741 | 0 | 1515 | 0.0399 |
+| writer | 9 | 2410 | 8638 | 0 | 29520 | 0.1883 |
+| reviewer | 9 | 5399 | 442 | 0 | 22095 | 0.0349 |
+| total | 20 | 62139 | 10821 | | | 0.2631 |
