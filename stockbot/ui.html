@@ -113,6 +113,12 @@ td.a { white-space: nowrap; }
 tr:last-child td { border-bottom: 0; }
 .scroll { overflow: auto; max-height: calc(100vh - 250px); }
 .costs { display: flex; gap: 18px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.demo { margin-top: 14px; padding: 4px 14px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.demo label { font-size: 13px; color: var(--ink-2); margin-right: 10px; cursor: pointer; }
+.demo input[type="radio"] { accent-color: var(--accent); cursor: pointer; }
+.demo .code { min-height: 32px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--card); width: 190px; }
+.demo summary { cursor: pointer; font-size: 13px; color: var(--ink-2); margin-top: 8px; }
+.console { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 var(--mono); background: var(--mute); border-radius: var(--r); padding: 10px 12px; max-height: 260px; overflow: auto; }
 footer { color: var(--ink-3); font-size: 12px; padding: 22px 0 60px; }
 @media (max-width: 820px) { .split { grid-template-columns: 1fr; } .runs { flex-direction: row; overflow-x: auto; } .run { min-width: 170px; } .hand { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -127,6 +133,7 @@ footer { color: var(--ink-3); font-size: 12px; padding: 22px 0 60px; }
   <button class="btn primary" id="publish" type="button" disabled>Publish approved</button>
 </div></header>
 <main class="wrap">
+  <div id="demo" class="demo" hidden></div>
   <div id="banner" class="banner" role="alert" hidden></div>
   <nav class="tabs" role="tablist" aria-label="Views" id="tabs"></nav>
   <section id="view" aria-live="polite"></section>
@@ -135,7 +142,8 @@ footer { color: var(--ink-3); font-size: 12px; padding: 22px 0 60px; }
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script nonce="__NONCE__">
 "use strict";
-const TOKEN = "__TOKEN__";
+const TOKEN = "__TOKEN__", HOSTED = "__MODE__" === "hosted", KEY = "stockbot-demo-v1";
+let DEMO = { real_ready: false, real_runs_left: 0, business: "" }, lastConsole = "", running = "";
 let S = null, tab = "queue", filter = "pending", runId = null, action = "all", busy = false;
 
 // Every value from the data is placed with textContent, never as markup.
@@ -154,6 +162,15 @@ function toast(message, bad) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.className = "toast"; }, bad ? 9000 : 5000);
 }
 async function api(path, body) {
+  if (HOSTED) {  // memory lives in this browser, signed by the server; every call carries it and stores what comes back
+    const payload = Object.assign({ action: path.replace("/api/", ""), bundle: localStorage.getItem(KEY) || "" }, body || {});
+    const response = await fetch("/api/index", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const data = await response.json();
+    if (data.bundle) localStorage.setItem(KEY, data.bundle);
+    if (data.drop_state) localStorage.removeItem(KEY);
+    if (data.demo) DEMO = data.demo;
+    return data;
+  }
   const options = { headers: { "X-Desk-Token": TOKEN } };
   if (body) { options.method = "POST"; options.headers["Content-Type"] = "application/json"; options.body = JSON.stringify(body); }
   const response = await fetch(path, options);
@@ -163,9 +180,63 @@ async function load(quiet) {
   try {
     const data = await api("/api/state");
     if (!data.ok) { S = null; showProblem(data.message); return; }
-    S = data.state; render();
+    S = data.state;
+    if (!S) { showStart(); return; }
+    render();
     if (!quiet) toast("Up to date.");
-  } catch (e) { showProblem("The desk is not answering. Is 'bot ui' still running?"); }
+  } catch (e) { showProblem(HOSTED ? "The server is not answering. Try again in a moment." : "The desk is not answering. Is 'bot ui' still running?"); }
+}
+function showStart() {
+  renderDemo();
+  document.getElementById("tabs").replaceChildren(); document.getElementById("stats").replaceChildren();
+  document.getElementById("banner").hidden = true; document.getElementById("publish").disabled = true;
+  document.getElementById("biz").textContent = DEMO.business || "Approval desk";
+  document.getElementById("refresh").hidden = HOSTED; document.getElementById("who").textContent = "";
+  const box = el("div", "empty");
+  add(box, el("p", "", "No run yet. Start with Run Day 1: the bot reads the Day 1 stock feed, decides what to advertise, drafts the ads and emails, and puts them in the approval queue here."));
+  document.getElementById("view").replaceChildren(box);
+}
+function renderDemo() {
+  if (!HOSTED) return;
+  const bar = document.getElementById("demo"); bar.hidden = false;
+  const real = bar.querySelector("#real") ? bar.querySelector("#real").checked : false;
+  const code = bar.querySelector("#code") ? bar.querySelector("#code").value : "";
+  const row = el("div", "tools"), busyNow = Boolean(running);
+  const runButton = (day, label) => { const b = button(running === day ? "Running…" : label, day === "day1" && !S ? "primary" : "", () => runDay(day)); b.disabled = busyNow; return b; };
+  add(row, runButton("day1", "Run Day 1"), runButton("day2", "Run Day 2"), runButton("day2_no_feed", "Run Day 2 without the feed"));
+  if (S && S.counts.pending + S.counts.approved > 0) { const b = button("Approve everything and publish", "", approveAllPublish); b.disabled = busyNow; row.appendChild(b); }
+  row.appendChild(el("span", "spacer"));
+  const reset = button("Reset demo", "danger", () => { localStorage.removeItem(KEY); S = null; lastConsole = ""; load(true); }); reset.disabled = busyNow; row.appendChild(reset);
+  const mode = el("div", "tools"); mode.style.marginTop = "0";
+  const off = el("input", "", null, { type: "radio", name: "engine", id: "offline" }), on = el("input", "", null, { type: "radio", name: "engine", id: "real" });
+  off.checked = !real; on.checked = real; on.disabled = !DEMO.real_ready;
+  const codeBox = el("input", "code", null, { type: "password", id: "code", placeholder: "Access code", "aria-label": "Access code for real Claude runs", autocomplete: "off", maxlength: "100" });
+  codeBox.value = code; codeBox.disabled = !DEMO.real_ready;
+  add(mode, off, el("label", "", "Offline stand-in (free, instant)", { for: "offline" }), on,
+      el("label", "", DEMO.real_ready ? "Real Claude (about 90 seconds a run, needs the access code)" : "Real Claude (not switched on yet)", { for: "real" }), codeBox);
+  const hint = el("p", "note", running ? (real ? "Running with real Claude. This takes about a minute and a half; keep the page open." : "Running…")
+    : "Fictional data. The brief assumes every Day 1 draft was approved and published before Day 2. Memory is kept in this browser, signed by the server. Nothing is sent anywhere.");
+  bar.replaceChildren(row, mode, hint);
+  if (lastConsole) { const d = el("details"); d.open = true; add(d, el("summary", "", "Output of the last run"), el("pre", "console", lastConsole)); bar.appendChild(d); }
+}
+async function runDay(day) {
+  if (busy || running) return;
+  const real = document.getElementById("real").checked, code = document.getElementById("code").value;
+  running = day; renderDemo();
+  try {
+    const data = await api("/api/run", { day, real, code });
+    lastConsole = data.console || ""; toast(data.message || "Done.", !data.ok);
+  } catch (e) { toast("The run did not finish: the server stopped answering.", true); }
+  running = ""; await load(true);
+}
+async function approveAllPublish() {
+  if (busy || running || !S) return; busy = true;
+  try {
+    const ids = S.queue.filter(q => q.status === "pending").map(q => q.id);
+    if (ids.length) await api("/api/decide", { ids, decision: "approve", include_flagged: true });
+    const data = await api("/api/publish", { go: true }); toast(data.message, !data.ok);
+  } catch (e) { toast("The server is not answering.", true); }
+  busy = false; await load(true);
 }
 async function send(path, body) {
   if (busy) return; busy = true;
@@ -181,9 +252,11 @@ function showProblem(message) {
 }
 
 function render() {
+  renderDemo();
   document.title = "Approval desk · " + S.business;
   document.getElementById("biz").textContent = S.business;
   document.getElementById("who").textContent = "Deciding as " + S.by;
+  document.getElementById("refresh").hidden = HOSTED;
   const c = S.counts, stats = document.getElementById("stats");
   stats.replaceChildren(...[["Waiting", c.pending], ["Approved", c.approved], ["Live ads", c.live], ["Hand-offs", c.handoffs], ["Opt-outs", c.optouts]]
     .map(([label, n]) => add(el("div", "stat"), el("b", "", n), document.createTextNode(label))));
@@ -201,7 +274,7 @@ function render() {
   }));
   const view = document.getElementById("view");
   view.replaceChildren(({ queue: viewQueue, handoffs: viewHandoffs, decisions: viewDecisions, outbox: viewOutbox })[tab]());
-  document.getElementById("foot").textContent = "Every ad carries: " + S.footer + " · Runs are started from the command line (bot run), never from this page.";
+  document.getElementById("foot").textContent = "Every ad carries: " + S.footer + (HOSTED ? " · Hosted demo with fictional data." : " · Runs are started from the command line (bot run), never from this page.");
 }
 
 function segmented(options, current, pick) {

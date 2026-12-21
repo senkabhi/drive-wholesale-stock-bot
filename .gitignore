@@ -8,3 +8,5 @@ out/
 .DS_Store
 runs/work/
 runs/state/
+.vercel/
+.env.local

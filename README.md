@@ -18,7 +18,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
-uv run pytest               # 418 tests, no key or network needed
+uv run pytest               # 425 tests, no key or network needed
 scripts/three_runs.sh       # the three hand-back runs, results in runs/
 ```
 
@@ -235,6 +235,18 @@ uv run bot ui --by Shane --open
 It calls the same functions as `bot approve`, `bot reject`, `bot resolve` and `bot publish`, so the approval gate is the same one, and the database triggers still refuse anything else. It cannot start a run and it sends nothing anywhere.
 
 It is built to stay on one computer: it listens on 127.0.0.1 only, needs a per-start token that only the page it serves holds, refuses requests carrying another site's Host or Origin, loads nothing from the internet (no fonts, scripts or styles from outside; plain Python standard library, no new dependency), and places every value from the feed, the model or a buyer as text, never as markup, under a strict Content-Security-Policy.
+
+## Hosted demo (optional)
+
+The same page, hosted: **https://drive-wholesale-stock-bot.vercel.app**
+
+Click Run Day 1, approve and publish, Run Day 2, then Run Day 2 without the feed. It is the same pipeline and the same approval functions as the command line; `stockbot/web.py` and `api/index.py` are the only extra code.
+
+- **Where memory lives.** A serverless function keeps no files between requests, so the SQLite memory file and the output folder travel with the visitor's browser as one packed blob, signed by the server (HMAC). An edited blob is refused. Each visitor has a separate demo, and Reset starts again. The real deployment for the dealership is the command line with a memory file on disk; this is only a way to try it without installing anything.
+- **Which model.** Runs use the offline stand-in (free, instant, deterministic) unless the visitor ticks Real Claude and gives the access code, so a public link cannot spend the API key. A real run is the full pipeline with Claude and takes about a minute and a half. Each demo is capped at six real runs.
+- **What it cannot do.** It sends and publishes nothing: Publish writes the outbox file inside that same blob. The data is the fictional sample data. The MCP server is not used here (a serverless function should not start child processes); the files are read directly.
+
+Host settings (environment variables): `STATE_SECRET` signs the blob, `DEMO_ACCESS_CODE` unlocks real runs, `ANTHROPIC_API_KEY` is the Claude key. To serve the hosted version on your own machine: `uv run python -m stockbot.web`.
 
 ## MCP server
 

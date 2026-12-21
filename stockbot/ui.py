@@ -22,6 +22,11 @@ PAGE = Path(__file__).with_name("ui.html")
 MAX_BODY = 64_000
 
 
+def page(mode: str, nonce: str, token: str) -> str:
+    """The one page. 'local' talks to 'bot ui' on this computer; 'hosted' carries its memory in the browser (see web.py)."""
+    return PAGE.read_text(encoding="utf-8").replace("__NONCE__", nonce).replace("__TOKEN__", token).replace("__MODE__", mode)
+
+
 def state(con, pack, out_dir: Path, by: str) -> dict:
     """Everything the page shows, as plain data. Text from the feed, the model or a buyer stays text: the page never
     renders it as markup."""
@@ -163,8 +168,7 @@ def make_handler(pack_dir: Path, db_path: Path, out_dir: Path, by: str, port: in
                 if not self.allowed(False):
                     return
                 nonce = secrets.token_urlsafe(16)
-                page = PAGE.read_text(encoding="utf-8").replace("__NONCE__", nonce).replace("__TOKEN__", token)
-                self.send(200, page.encode(), "text/html; charset=utf-8", nonce)
+                self.send(200, page("local", nonce, token).encode(), "text/html; charset=utf-8", nonce)
             elif self.path == "/api/state":
                 if not self.allowed(True):
                     return
