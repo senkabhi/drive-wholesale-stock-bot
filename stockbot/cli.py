@@ -77,6 +77,10 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("report", help="show the report of one run")
     p.add_argument("--run", type=_id)
     sub.add_parser("status", help="summary of memory")
+    p = sub.add_parser("ui", help="open the local approval desk in a browser (this computer only)")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--by", default=getpass.getuser(), help="who is deciding")
+    p.add_argument("--open", action="store_true", help="open the page in the default browser")
 
     args = parser.parse_args(argv)
     os.umask(0o077)  # the outbox, reports and logs hold email addresses: readable by the owner only
@@ -113,6 +117,13 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as exc:  # an output folder that is a file, or cannot be written
             print(f"ALERT [files] a file or folder could not be used: {exc}", file=sys.stderr)
             return EXIT_RUNTIME
+
+    if args.command == "ui":
+        if not args.by.strip():
+            print("ALERT [arguments] --by must name the person deciding", file=sys.stderr)
+            return EXIT_DATA
+        from . import ui
+        return ui.serve(_path(args.pack or config["pack"]), db_path, out_dir, args.by.strip(), args.port, args.open)
 
     try:
         con = db.connect(db_path)
@@ -212,19 +223,7 @@ def commands(args, con, pack, out_dir: Path) -> int:
             print("ALERT [arguments] --by must name the person deciding", file=sys.stderr)
             return EXIT_DATA
         for handoff_id in args.id:
-            row = con.execute("SELECT * FROM handoffs WHERE id=?", (handoff_id,)).fetchone()
-            if not row or row["status"] != "open":
-                print(f"#{handoff_id}: not an open hand-off, left as it is")
-                continue
-            con.execute("UPDATE handoffs SET status=? WHERE id=?", (f"resolved by {args.by.strip()} at {db.now()}", handoff_id))
-            if args.unsubscribe and row["message_from"]:
-                con.execute("INSERT OR IGNORE INTO suppression(email, source, at) VALUES (?,?,?)",
-                            (row["message_from"], f"confirmed by {args.by.strip()} (hand-off #{handoff_id})", db.now()))
-                print(f"#{handoff_id}: resolved; {row['message_from']} is opted out for good")
-            elif args.unsubscribe:
-                print(f"#{handoff_id}: resolved; no address is on file for this hand-off, so nobody was opted out")
-            else:
-                print(f"#{handoff_id}: resolved")
+            print(queue_ops.resolve(con, handoff_id, args.by, unsubscribe=args.unsubscribe))
     elif args.command == "handoffs":
         print(report.render_handoffs(con, only_open=not args.all))
     elif args.command == "report":

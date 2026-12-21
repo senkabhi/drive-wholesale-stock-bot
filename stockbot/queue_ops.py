@@ -57,6 +57,23 @@ def read_approvals_file(path: Path) -> tuple[list[tuple[int, str, str]], list[st
     return decisions, unread
 
 
+def resolve(con, handoff_id: int, by: str, unsubscribe: bool = False) -> str:
+    """Closes an open hand-off or flag once a person has dealt with it. Returns one line saying what happened."""
+    if not by.strip():
+        raise ValueError("a decision must name who made it")
+    row = con.execute("SELECT * FROM handoffs WHERE id=?", (handoff_id,)).fetchone()
+    if not row or row["status"] != "open":
+        return f"#{handoff_id}: not an open hand-off, left as it is"
+    con.execute("UPDATE handoffs SET status=? WHERE id=?", (f"resolved by {by.strip()} at {db.now()}", handoff_id))
+    if unsubscribe and row["message_from"]:
+        con.execute("INSERT OR IGNORE INTO suppression(email, source, at) VALUES (?,?,?)",
+                    (row["message_from"], f"confirmed by {by.strip()} (hand-off #{handoff_id})", db.now()))
+        return f"#{handoff_id}: resolved; {row['message_from']} is opted out for good"
+    if unsubscribe:
+        return f"#{handoff_id}: resolved; no address is on file for this hand-off, so nobody was opted out"
+    return f"#{handoff_id}: resolved"
+
+
 class PublishBlocked(Exception):
     """A run stopped with an alert after the last completed run, so approvals may be out of date."""
 

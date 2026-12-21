@@ -18,7 +18,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
-uv run pytest               # 409 tests, no key or network needed
+uv run pytest               # 418 tests, no key or network needed
 scripts/three_runs.sh       # the three hand-back runs, results in runs/
 ```
 
@@ -216,6 +216,25 @@ To point the bot at a new business, copy a pack folder and change, in this order
 Then rewrite `SKILL.md` for the business. Run it once with `STOCKBOT_FAKE_LLM=1` first: that checks the pack, the files and every rule in code in a few seconds and costs nothing.
 
 **When a rule changes between runs.** Edit `rules.yaml` and run again; a file that cannot work (a business line too long for a channel, a missing category, a mistyped limit) stops the run with a clear message. Drafts written before the change are checked against the rules as they are now, at the start of the next run and again at publish: a draft that no longer fits (channel limit, removed channel, business line, photo minimum, newly banned wording) is withdrawn with the reason and written again under the new rules, including one that a person had already approved. Ads that are already live are not rewritten; that needs a new version through the queue.
+
+## Approval desk (optional web page)
+
+The command line is the main interface and everything works without this. For a person who would rather click than type, there is one local page over the same memory file:
+
+```bash
+uv run bot ui --by Shane --open
+```
+
+![Approval desk](docs/approval-desk.jpg)
+
+- **Queue:** every draft grouped by car, with its one-line reason, character counts against each channel limit, and any flag. Approve or reject one draft, one car, or everything without a flag. A flagged draft is only ever approved one at a time.
+- **Hand-offs:** what is waiting for Shane, with the buyer's message and the one-line summary.
+- **Decisions:** every decision of every run with its reason, and tokens and cost per role.
+- **Outbox:** what was approved and published.
+
+It calls the same functions as `bot approve`, `bot reject`, `bot resolve` and `bot publish`, so the approval gate is the same one, and the database triggers still refuse anything else. It cannot start a run and it sends nothing anywhere.
+
+It is built to stay on one computer: it listens on 127.0.0.1 only, needs a per-start token that only the page it serves holds, refuses requests carrying another site's Host or Origin, loads nothing from the internet (no fonts, scripts or styles from outside; plain Python standard library, no new dependency), and places every value from the feed, the model or a buyer as text, never as markup, under a strict Content-Security-Policy.
 
 ## MCP server
 
