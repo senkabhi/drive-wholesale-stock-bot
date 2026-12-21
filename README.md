@@ -18,7 +18,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
-uv run pytest               # 490 tests, no key or network needed
+uv run pytest               # 502 tests, no key or network needed
 scripts/three_runs.sh       # the three hand-back runs, results in runs/
 ```
 
@@ -53,7 +53,7 @@ Exit codes: `0` done, `2` a data file is missing or unreadable (nothing drafted)
 | 2 | Day 2, 2026-12-22, with the changes, the new watcher and the replies | 10609 taken down, 10636 re-advertised at $19,480, 10710 advertised, 1 email, 1 opt-out, 2 hand-offs |
 | 3 | Day 2 again with `stock_feed.csv` removed | exit code 2, an alert file, no model call, memory byte-identical |
 
-The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.27 for Run 1, 11 calls and US$0.09 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
+The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.39 for Run 1, 11 calls and US$0.09 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
 
 ## How it is built
 
@@ -305,11 +305,11 @@ A non-zero exit code is the signal to alert on. Approval and publishing stay man
 - The pipeline uses the MCP server for reading data only. `log_contact` and `create_handoff` are there for a person's own Claude session; the pipeline writes its own contacts and hand-offs inside the run's single transaction, so a run is still all or nothing.
 - A stopped run records opt-outs and sold-car take-downs only. A car that went to deposit, a new car or a reply that needs a person waits until that day's run is repeated; publishing is blocked in the meantime, and the next run flags a stopped day that was skipped.
 - A reply cannot be authenticated beyond the `reply_to` value the data gives.
-- The defect check works from a word list in `rules.yaml` (`feed.disclosure_words`): a defect described in words outside it is not flagged. Feed-stated history claims ("one owner") are advertised as the feed gives them; the bot cannot verify them.
+- The defect check works from a list of words and phrases in `rules.yaml` (`feed.disclosure_words`): a defect described in words outside it is not flagged, and a harmless sentence that uses one ("no issues") is flagged for a person. Feed-stated history claims ("one owner") are advertised as the feed gives them; the bot cannot verify them.
 - The watch list is read as additions and changes: a person missing from today's file stays on it. Removing someone needs the unsubscribe log or an opt-in of N.
 - Year and odometer values are checked for shape, not for plausibility (a 1900 model year passes).
 - A feed with thousands of broken rows raises one flag per row.
 - Not expressible in `rules.yaml` yet: a price range per item, more than one email per person per run, taking back an approval.
 - A draft rewritten because the rules changed is written as a plain listing: a price-drop draft loses its "was $X" line. Live ads are not rewritten after a rule change.
-- The writer's first drafts for different cars are requested side by side (`parallel_calls` in `config.yaml`); review calls and emails still run one after another. The three runs take about 80 seconds.
+- The writer's first drafts are requested a few cars ahead, side by side (`parallel_calls` in `config.yaml`; near the token cap the look-ahead shrinks to one at a time, and it stops when the run stops); review calls and emails still run one after another. The three runs take about 80 seconds.
 - After a partial approval (two of three channels approved), a later correction or small price change withdraws the third draft and does not write it again; the withdrawal has a reason line, and the channel comes back when the car is next re-advertised.

@@ -165,6 +165,17 @@ def check_shape(rules: dict) -> None:
         both = sorted(set(adv.get(a) or []) & set(adv.get(b) or ["new"] if b == "new_events" and b not in adv else adv.get(b) or []))
         if both:
             raise ConfigError(f"rules.yaml: {', '.join(both)} is listed under both advertise.{a} and advertise.{b}; it can only mean one thing")
+    suffix = str(adv.get("price_suffix") or "")
+    if suffix:
+        if not re.fullmatch(r"[A-Za-z]+( [A-Za-z]+){0,3}", suffix):
+            raise ConfigError(f"rules.yaml: advertise.price_suffix must be one to four plain words such as 'per week', not {suffix!r}")
+        for pattern in rules["copy"].get("banned_patterns") or []:
+            try:
+                hit = re.search(str(pattern), f"$100 {suffix}", re.IGNORECASE)
+            except re.error:
+                hit = None
+            if hit:
+                raise ConfigError(f"rules.yaml: advertise.price_suffix '{suffix}' is banned by copy.banned_patterns ({str(pattern)[:50]}); every draft would fail. Remove that pattern or the suffix")
     low, high = adv.get("min_price"), adv.get("max_price")
     if low is not None and high is not None and low > high:
         raise ConfigError("rules.yaml: advertise.min_price is above advertise.max_price")
@@ -187,12 +198,14 @@ class _OneKey(yaml.SafeLoader):
 
 def _mapping(loader, node, deep=False):
     seen = set()
-    loader.flatten_mapping(node)  # YAML merge keys (<<: *anchor) are resolved first, as the standard loader does
-    for key_node, _ in node.value:
+    for key_node, _ in node.value:  # the section's own keys; what a merge key (<<: *anchor) brings in may be overridden
+        if key_node.tag == "tag:yaml.org,2002:merge":
+            continue
         key = loader.construct_object(key_node, deep=deep)
         if key in seen:
             raise ConfigError(f"rules.yaml: the key '{key}' appears twice in one section (line {key_node.start_mark.line + 1}); keep one")
         seen.add(key)
+    loader.flatten_mapping(node)
     return yaml.SafeLoader.construct_mapping(loader, node, deep)
 
 
@@ -234,7 +247,8 @@ def load_pack(path: Path) -> Pack:
         raise ConfigError("rules.yaml: 'channels' must list at least one channel")
     check_shape(rules)
     name = str(rules["business"]["name"]).strip()
-    if name and name.lower() not in skill.lower() and " ".join(name.lower().split()[:2]) not in skill.lower():
+    short = name.lower().split()[:2]
+    if name and name.lower() not in skill.lower() and not (len(short) == 2 and min(map(len, short)) >= 4 and " ".join(short) in skill.lower()):
         raise ConfigError(f"SKILL.md in {path} never mentions '{name}': it looks like another business's skill. Rewrite it for this business (rules.yaml wins where the two disagree)")
     footer = str(rules["business"]["footer"])
     for name, spec in rules["channels"].items():

@@ -353,8 +353,12 @@ def check_price_shown(text: str, *, pack: Pack, price: int | None) -> list[str]:
         return problems
     if money(price) not in text:
         return [f"the price {money(price)} must be shown exactly"]
-    if shown(pack, price).lower() not in " ".join(text.lower().split()):
-        return [f"the price must be shown with its unit, as '{shown(pack, price)}'"]
+    suffix = str(pack["advertise"].get("price_suffix") or "").split()
+    if suffix:  # every dollar figure carries the unit, word for word: "$650 per weekend" or a bare "$650" beside a good one does not pass
+        unit = r"\s+" + r"\s+".join(re.escape(word) for word in suffix) + r"(?![A-Za-z])"
+        for figure in re.finditer(r"\$\s?\d[\d,]*", text):
+            if not re.match(unit, text[figure.end():], re.IGNORECASE):
+                return [f"every price must be shown with its unit, as '{shown(pack, price)}'"]
     return []
 
 

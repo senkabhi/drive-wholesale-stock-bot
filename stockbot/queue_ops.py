@@ -67,7 +67,7 @@ def number_uses(parts) -> set[tuple[str, str]]:
 
 
 def kept_numbers(before: list[str], after: list[str], price: int | None = None, earlier: set[int] = frozenset(),
-                 titles: list[list[str]] = ()) -> list[str]:
+                 titles: list[list[str]] = (), unit: str = "") -> list[str]:
     """What an edit may not do with figures. `before` is what the draft and the item's own name already said, one
     text per field; `after` is the edited draft, one text per field; `titles` are the name parts of each item."""
     old, new, problems = "\n".join(before), "\n".join(after), []
@@ -105,7 +105,8 @@ def kept_numbers(before: list[str], after: list[str], price: int | None = None, 
             for value in earlier:
                 text = re.sub(rf"\(?\b(?:was|were|previously|down from|reduced from)\s+{re.escape(validate.money(value))}(?!,?\d)\)?", " ", text, flags=re.IGNORECASE)
             return text
-        after_it = lambda text: {m.group(1).lower() for m in re.finditer(rf"{re.escape(figure)}(?!,?\d)[^A-Za-z0-9$.!?]*([A-Za-z]+)", text)}
+        units = r"(?:\s+" + r"\s+".join(re.escape(word) for word in unit.split()) + r"(?![A-Za-z]))?" if unit.split() else ""  # "per week" belongs to the price
+        after_it = lambda text: {m.group(1).lower() for m in re.finditer(rf"{re.escape(figure)}(?!,?\d){units}[^A-Za-z0-9$.!?]*([A-Za-z]+)", text, re.IGNORECASE)}
         fresh = (around(plain(new), figure) - around(plain(old), figure) - {""}) | (after_it(plain(new)) - after_it(plain(old)))
         hard = sorted(w for w in fresh if w in PRICE_TWISTS)
         if hard:
@@ -178,7 +179,7 @@ def _edited_ad(con, pack: Pack, row, payload: dict, fields: dict) -> tuple[dict,
     if payload.get("trigger") == "price_drop" and price is not None and len(earlier) == 1:
         found += validate.check_price_drop_wording(after, next(iter(earlier)), price)
     bare = lambda parts: [text.replace(footer, " ") for text in parts.values()]
-    found += kept_numbers([*bare(old), " ".join(names)], bare(new), price, earlier, [names])
+    found += kept_numbers([*bare(old), " ".join(names)], bare(new), price, earlier, [names], unit=str(pack["advertise"].get("price_suffix") or ""))
     rules = validate.number_rules(pack, data, prices)
     was = validate.check_number_use(before, rules)
     found += [p for p in validate.check_number_use(after, rules) if p not in was]

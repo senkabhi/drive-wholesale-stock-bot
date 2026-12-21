@@ -47,6 +47,8 @@ class Run:
         self.run_id, self.run_date = run_id, run_date
         self.auto_published: list[int] = []  # take-downs to write to the outbox after commit
         self.warm: dict = {}                    # item id -> the writer's first draft, asked for ahead of its turn
+        self.warmed: set = set()
+        self.pool = None
         self.emails_blocked: str | None = None  # set when emailing cannot be done safely in this run
         self.held_addresses: set = set()        # a reply that may ask to stop is waiting for the next run
         self.owed_waiting: set = set()          # owed emails that did not get a turn in this run
@@ -214,6 +216,8 @@ class Run:
         if not self.con.execute("SELECT 1 FROM handoffs WHERE kind='flag' AND ref=? AND summary=?", (ref, summary)).fetchone():
             self.flag(ref, summary)
             self.decide(ref, "flag", summary)
+        else:
+            self.decide(ref, "skip", f"already flagged in an earlier run and unchanged: {summary}")
 
     def present(self, item_id: str) -> bool:
         """The item has live ads or ad drafts waiting for a decision."""
@@ -353,7 +357,11 @@ class Run:
                 self.decide("feed row", "flag", f"stock number '{one_line(item_id, 40)}' is not in the expected form; row not processed")
             elif row.get(ROW_PROBLEM):
                 says_sold = any(str(v).strip().lower() in sold_words for k, v in row.items() if k not in (ROW_PROBLEM, ROW_EXTRA))
-                if says_sold and self.item(item_id):  # the columns cannot be trusted, the word "sold" can: down is the safe side
+                if says_sold and not self.item(item_id):
+                    self.flag(item_id, f"feed row for {item_id} is malformed ({row[ROW_PROBLEM]}) and says sold; nothing is advertised for this number until the feed is clear")
+                    self.decide(item_id, "flag", "malformed feed row that says sold, for a stock number not seen before; not advertised, flagged")
+                    down_now.add(item_id)
+                elif says_sold:  # the columns cannot be trusted, the word "sold" can: down is the safe side
                     count = self.takedown(item_id, "sold")
                     self.con.execute("UPDATE items SET status=? WHERE item_id=?", (adv["sold_statuses"][0], item_id))
                     self.flag(item_id, f"feed row for {item_id} is malformed ({row[ROW_PROBLEM]}) but says sold: {count} live ad(s) taken down; check the row")
@@ -579,10 +587,13 @@ class Run:
             return go({**base, "trigger": "redraft", "reason": f"the feed changed this {self.pack.noun}'s details before the first ads were approved; drafts rewritten from the current data ({price_label})"},
                       f"the feed changed this {self.pack.noun}'s details before the drafts were approved")
         if changed and live:
-            core = feed["title_fields"][:-1] or feed["title_fields"]  # the last title field (a variant, a trim) is corrected often: it does not decide
-            words = lambda d: set(re.findall(r"[a-z0-9]+", " ".join(str(d.get(f) or "") for f in core).lower()))
-            then, now = words(db.loads(mem["data"], {})), words(row)
-            if then and now and len(then & now) * 2 < len(then | now):  # mostly other words: another item under a reused number
+            titles = feed["title_fields"]
+            core = titles[:-1] if len(titles) >= 4 else titles  # with four or more, the last one (a variant, a trim) is corrected often: it does not decide
+            squash = lambda d, f: re.sub(r"[^a-z0-9]", "", str(d.get(f) or "").lower())
+            before = db.loads(mem["data"], {})
+            other = [f for f in core if squash(before, f) and squash(row, f) and not (squash(before, f).isdigit() and squash(row, f).isdigit())
+                     and squash(before, f) not in squash(row, f) and squash(row, f) not in squash(before, f)]
+            if other:  # a make or model that is neither the old one nor a fuller spelling of it: another item under a reused number
                 self.ok_before[item_id] = None  # the old item's price says nothing about this one
                 self.con.execute("UPDATE items SET ok_price=NULL WHERE item_id=?", (item_id,))
                 count = self.takedown(item_id, f"the stock number now belongs to another {self.pack.noun}")
@@ -956,8 +967,9 @@ class Run:
             quiet = [c for c in unused if not any(d and d in validate._norm(c) for d in said)]
             if quiet:
                 self.decide(plan["id"], "drop fact", f"description text not used in the copy: {one_line('; '.join(quiet), 160)}")
-            tell = {str(w).lower() for w in self.pack["feed"].get("disclosure_words", [])}
-            owed = [c for c in unused if tell & set(validate.words_in(c))]
+            tell = [re.compile(r"(?<![a-z])" + r"[\s-]*".join(re.escape(part) for part in re.split(r"[\s-]+", str(w).lower().strip())) + r"(?![a-z])")
+                    for w in self.pack["feed"].get("disclosure_words", []) if str(w).strip()]  # a word, or a phrase such as "warning light"
+            owed = [c for c in unused if any(t.search(c.lower()) for t in tell)]
             if owed:
                 plan["flags"].append("condition_not_in_copy")
                 self.flag(plan["id"], f"{self.title(plan['row'])}: the feed says \"{one_line('; '.join(owed), 120)}\" and the drafts do not mention it: decide what buyers are told before approving")
@@ -980,10 +992,29 @@ class Run:
         workers = int(self.config.get("parallel_calls", 1) or 1)
         if workers < 2 or len(plans) < 2:
             return
-        pool = ThreadPoolExecutor(max_workers=min(workers, len(plans)))
-        for plan in plans:
-            self.warm[plan["id"]] = pool.submit(self.llm.call, "writer", "write_ads", roles.writer_system(self.pack), self.ads_request(plan), roles.ads_schema(self.pack))
-        pool.shutdown(wait=False)
+        ahead = workers  # only a few items ahead of the one being checked: a run that stops early wastes little
+        cap, usage = self.config.get("max_tokens_per_run"), getattr(self.llm, "usage", None)
+        if cap and usage is not None and usage.calls:  # near the token cap the look-ahead shrinks to what still fits, down to one at a time
+            each = max(1, usage.total_tokens() // len(usage.calls))
+            waiting = sum(1 for f in self.warm.values() if not f.done())
+            ahead = max(1, min(workers, (cap - usage.total_tokens() - waiting * each) // (2 * each)))
+        if ahead < 2 and not self.warm:
+            return
+        if self.pool is None:
+            self.pool = ThreadPoolExecutor(max_workers=workers)
+        for plan in plans[:ahead]:
+            if plan["id"] not in self.warmed:
+                self.warmed.add(plan["id"])
+                self.warm[plan["id"]] = self.pool.submit(self.llm.call, "writer", "write_ads", roles.writer_system(self.pack), self.ads_request(plan), roles.ads_schema(self.pack))
+
+    def stop_warm(self) -> None:
+        """No call is left running or waiting once drafting ends, however it ends: what was asked for is finished and counted."""
+        for future in self.warm.values():
+            future.cancel()
+        self.warm.clear()
+        if self.pool is not None:
+            self.pool.shutdown(wait=True, cancel_futures=True)
+            self.pool = None
 
     def ads_request(self, plan: dict) -> dict:
         """What the writer is given for one item: its name, details, price as shown, vetted facts and each channel's room."""
@@ -1257,7 +1288,7 @@ class Run:
                 price, ceiling = plan["price"], w["max_price"]
                 # A budget written into the wants text ("hatchback under $15k") counts as much as the max_price column: the lower one wins.
                 said = re.search(r"(?<!not )(?<!nothing )(?<!never )(?<!no )\b(?:under|below|max(?:imum)?|up to|less than|no more than|budget(?: of)?)\s*\$\s*"
-                                 r"(\d{1,3}(?:,\d{3})+|\d+)\s*(k\b|thousand\b)?(?![\d.,]|\s*(?:k|thousand)\b|\s*\d|\s*[-\u2013]|\s*(?:to|and|or)\s*\$)", w["wants"] or "", re.IGNORECASE)
+                                 r"(\d{1,3}(?:,\d{3})+|\d+)\s*(k\b|thousand\b)?(?!\d|[.,]\d|\s*(?:k|thousand)\b|\s+\d|\s*[-\u2013]\s*\$?\d|\s*(?:to|and|or)\s*\$)", w["wants"] or "", re.IGNORECASE)
                 if said:  # anything less plain ("$25.000", "$30k-$40k", "not under $15k") is left to the max_price column
                     stated = int(said.group(1).replace(",", "")) * (1000 if said.group(2) else 1)
                     ceiling = stated if ceiling is None or ceiling < 0 else min(ceiling, stated)
@@ -1720,29 +1751,33 @@ def execute(*, run_date: str, data_dir: Path, pack: Pack, config: dict, llm_fact
             run.decide(plan["id"], "defer", f"more than {cap} {pack.noun}s to draft in one run; this one is drafted in the next run")
         plans = plans[:cap]
         run.vet_facts(plans)
-        run.warm_ads(plans)
         spent = False
-        for plan in plans:
+        for index, plan in enumerate(plans):
             if spent:  # the token cap for this run is reached: the rest stay owed and go first next time
                 plan["drafted"] = False
                 run.decide(plan["id"], "defer", "the token cap for one run was reached; this one is drafted in the next run")
                 continue
             con.execute("SAVEPOINT item")
             try:
+                run.warm_ads(plans[index:])
                 plan["drafted"] = run.draft_ads(plan)
             except LLMBudget:
                 con.execute("ROLLBACK TO item")
                 plan["drafted"], spent = False, True
+                run.stop_warm()
                 run.flag("run", f"the token cap for one run was reached; the remaining {pack.noun}s and this run's watch-list emails are held over to the next run")
                 run.decide(plan["id"], "defer", "the token cap for one run was reached; this one is drafted in the next run")
-            except (LLMError, LLMRefusal, sqlite3.Error):
-                raise
-            except Exception as exc:  # one odd model answer must not cost the whole run, and it is not counted as failed copy
+            except BaseException as exc:
+                if isinstance(exc, (LLMError, LLMRefusal, sqlite3.Error)) or not isinstance(exc, Exception):
+                    run.stop_warm()  # the run is stopping: nothing more is asked of the model
+                    raise
+                # one odd model answer must not cost the whole run, and it is not counted as failed copy
                 con.execute("ROLLBACK TO item")
                 plan["drafted"] = False
                 run.flag(plan["id"], f"{run.title(plan['row'])}: copy could not be drafted ({type(exc).__name__}); nothing queued for it, tried again in the next run")
                 run.decide(plan["id"], "flag", f"not drafted because of an unexpected error ({type(exc).__name__}); nothing queued")
             con.execute("RELEASE item")
+        run.stop_warm()
         if not spent:
             con.execute("SAVEPOINT mails")
             try:

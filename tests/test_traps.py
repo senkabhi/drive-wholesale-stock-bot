@@ -266,7 +266,11 @@ def test_a_business_with_a_price_unit_and_no_photo_count(bot):
     assert "$20,000 per week" in bot.rows("SELECT payload FROM queue WHERE kind='email'")[0]["payload"]
     assert "photos" not in bot.decisions("20001")[-1][1]
     from stockbot import validate
-    assert validate.check_price_shown("Yours for $20,000.", pack=bot.pack, price=20000) == ["the price must be shown with its unit, as '$20,000 per week'"]
+    assert validate.check_price_shown("Yours for $20,000.", pack=bot.pack, price=20000) == ["every price must be shown with its unit, as '$20,000 per week'"]
+    for bad in ("$20,000 per weekend.", "Title $20,000. Now $20,000 per week.", "Was $21,000, now $20,000 per week."):
+        assert validate.check_price_shown(bad, pack=bot.pack, price=20000), bad
+    assert validate.check_price_shown("Was $21,000 per week, now $20,000 PER  WEEK.", pack=bot.pack, price=20000) == []
+    assert queue_ops.kept_numbers(["$20,000 per week."], ["$20,000 per week each."], 20000, unit="per week") == ["'each' next to the price changes what the price means"]
 
 # ------------------------------------------------------------------ found by an independent review of this file's round
 
@@ -311,7 +315,7 @@ def test_only_a_plain_budget_in_the_wants_text_is_read(bot, wants, emailed):
 
 
 def test_feature_names_are_not_defects_and_a_short_approvals_row_is_read(bot, tmp_path):
-    go(bot, "2026-12-21", [car(20000).replace("Two keys.", "Lane departure warning. Blind spot warning. Needs nothing.")], publish=False)
+    go(bot, "2026-12-21", [car(20000).replace("Two keys.", "Lane departure warning. Blind spot warning.")], publish=False)
     assert {r["flags"] for r in bot.rows("SELECT flags FROM queue")} == {"[]"}
     path = tmp_path / "a.csv"
     path.write_text("id,decision,note\n1,approve\n2,approve,\n")
@@ -335,3 +339,80 @@ def test_writer_calls_side_by_side_give_the_same_queue(bot, tmp_path):
     assert bot.day1() == 0 and other.day1() == 0
     rows = lambda b: [(q["kind"], q["channel"], q["item_ids"], q["payload"], q["reason"], q["flags"]) for q in b.rows("SELECT * FROM queue ORDER BY id")]
     assert rows(bot) == rows(other) and len(rows(bot)) == 21
+
+
+# ------------------------------------------------------------------ found by a second independent review
+
+@pytest.mark.parametrize("row", ["20001,update,2020,Mazda,CX-3,Neo,50000,20000,,12,available,Two keys.", "20001,update,2020,Mazda,MX-5,GT RF,50000,20000,,12,available,Two keys."])
+def test_another_model_of_the_same_make_and_year_is_a_reused_number(bot, row):
+    go(bot, "2026-12-21", [car(20000)])
+    go(bot, "2026-12-22", [row], publish=False)
+    assert not live(bot) and flags(bot, "was advertised as")
+
+
+@pytest.mark.parametrize("defect", ["Statutory write-off.", "Previously written off.", "Engine warning light is on.", "Needs a new gearbox.", "Missing rear seats.", "Transmission issue.", "Sold as is."])
+def test_a_defect_the_analyst_drops_is_flagged(bot, defect):
+    drop = {"vet_facts": lambda d: {"items": [{"id": i["id"], "facts": ["Two keys"], "suspicious": False, "suspicious_reason": ""} for i in d["items"]]}}
+    feed(bot, "d21", [car(20000).replace("Two keys.", f"Two keys. {defect}")])
+    bot.run("2026-12-21", "d21", overrides=drop)
+    assert {r["flags"] for r in bot.rows("SELECT flags FROM queue")} == {'["condition_not_in_copy"]'}
+
+
+def test_side_by_side_calls_respect_the_token_cap_and_stop_with_the_run(bot):
+    from stockbot.llm import LLMBudget, LLMError
+    from stockbot.fake_llm import FakeLLM
+
+    class Counting(FakeLLM):
+        cap, fail = 12000, False
+
+        def call(self, role, task, system, data, schema):
+            if self.usage.total_tokens() > self.cap:
+                raise LLMBudget("cap")
+            if self.fail and task == "write_ads":
+                raise LLMError("down")
+            self.usage.calls.append({"role": role, "model": "m", "input": 1000, "output": 0, "cache_write": 0, "cache_read": 0})
+            return super().call(role, task, system, data, schema)
+
+    many = [car(20000 + n).replace("20001", str(21000 + n)) for n in range(30)]
+    queued = {}
+    for workers in (1, 6):
+        b = type(bot)(bot.tmp / f"w{workers}")
+        b.config.update({"parallel_calls": workers, "max_tokens_per_run": 12000, "reviewer_enabled": True})
+        feed(b, "d21", many)
+        llm = Counting()
+        assert b.run("2026-12-21", "d21", llm=llm) == 0
+        queued[workers] = (len(b.rows("SELECT 1 FROM queue WHERE kind='ad'")) // 3, llm.usage.total_tokens())
+    assert queued[6][0] >= queued[1][0] - 1 and queued[6][1] <= queued[1][1] + 2000, queued
+    b = type(bot)(bot.tmp / "err")
+    b.config["parallel_calls"] = 6
+    feed(b, "d21", many)
+    llm = Counting(); llm.fail = True
+    assert b.run("2026-12-21", "d21", llm=llm) != 0
+    made = len(llm.calls)
+    import time; time.sleep(0.3)
+    assert len(llm.calls) == made and [c for c in llm.calls if c[1] == "write_ads"].__len__() <= 6
+
+
+def test_a_budget_followed_by_punctuation_and_a_broken_sold_row_on_first_sight(bot):
+    yes = {"match_watchers": lambda d: {"results": [{"watch_id": w["watch_id"], "item_id": i["item_id"], "match": True, "reason": "fits"} for w in d["watchers"] for i in d["items"]]}}
+    for n, wants in enumerate(["Mazda CX-5 under $15k.", "Mazda CX-5 under $15,000, low km", "Mazda CX-5 under $15k - auto only"]):
+        b = type(bot)(bot.tmp / f"b{n}")
+        feed(b, "d21", [car(20000)], watch=f'W-1,Amy C.,amy.c@example.com,"{wants}",30000,Y')
+        b.run("2026-12-21", "d21", overrides=yes)
+        assert "is over the $15,000 limit" in " ".join(r for _, r in b.decisions("W-1 Amy C.")), wants
+    go(bot, "2026-12-21", [car(20000), car(20000, "sold", status="sold") + ",extra"], publish=False)
+    assert not bot.rows("SELECT 1 FROM queue")
+
+
+def test_a_merge_key_with_an_override_and_a_unit_the_rules_ban(bot):
+    path = bot.pack_dir / "rules.yaml"
+    text = path.read_text()
+    path.write_text("base: &base\n  requires_approval: false\n" + text.replace("takedown:\n  requires_approval: false", "takedown:\n  <<: *base\n  requires_approval: true", 1))
+    assert bot.pack["takedown"]["requires_approval"] is True
+    path.write_text(text)
+    bot.set_rule("advertise", "price_suffix", "per week")
+    with pytest.raises(ConfigError, match="price_suffix 'per week' is banned"):
+        bot.pack
+    bot.set_rule("advertise", "price_suffix", "p.w.")
+    with pytest.raises(ConfigError, match="plain words"):
+        bot.pack
