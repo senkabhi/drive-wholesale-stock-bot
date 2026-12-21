@@ -298,7 +298,7 @@ CRON_TZ=Australia/Brisbane
 
 A non-zero exit code is the signal to alert on. Approval and publishing stay manual on purpose.
 
-**Previews.** The approval desk shows each draft the way its channel would (a Marketplace listing, an Instagram post, a Meta ad, an email). The frame is illustrative; only the words are the draft. A photo appears only when the pack holds `photos/<stock number>.jpg`; the feed carries a photo count, not the photos, so the sample data shows placeholders.
+**Previews.** The approval desk shows each draft the way its channel would (a Marketplace listing, an Instagram post, a Meta ad, an email). The frame is illustrative; only the words are the draft. A photo appears only when the pack holds `photos/<stock number>.jpg`. The feed carries a photo count, not the photos, so seven of the sample cars have a sample picture of the same model from Wikimedia Commons (authors and licences in `skills/drive-wholesale/photos/CREDITS.md`) and the rest show a placeholder. The preview labels them "Sample photo"; they are never part of a draft or the outbox.
 
 ## Not finished
 

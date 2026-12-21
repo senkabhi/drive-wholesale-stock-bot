@@ -382,7 +382,7 @@ def test_previews_get_feed_facts_and_photos_only_from_the_pack_folder(bot, tmp_p
     assert car["price"] == "$16,880" and car["photos"] == "18" and car["facts"] == ["114,888 km"] and car["photo"] == ""  # no file, no picture
     poa = next(q for q in desk.state()["queue"] if q["kind"] == "ad" and q["items"][0]["id"] == "PROMO5")["items"][0]
     assert poa["price"] == "Enquire for price"
-    (bot.pack_dir / "photos").mkdir()
+    (bot.pack_dir / "photos").mkdir(exist_ok=True)
     (bot.pack_dir / "photos" / "10628.jpg").write_bytes(b"sample-bytes")
     (bot.pack_dir / "secret.jpg").write_bytes(b"not for the page")
     car = next(q for q in desk.state()["queue"] if q["kind"] == "ad" and q["items"][0]["id"] == "10628")["items"][0]
