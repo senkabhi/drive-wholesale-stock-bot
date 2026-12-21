@@ -1,6 +1,6 @@
 ALERT [data_file] stock feed file is missing: runs/run3/data_without_feed/stock_feed.csv
-Run stopped. Nothing was drafted or queued. Alert written to runs/work/alerts/alert-2026-12-22-20261221T125535310548Z.json
+Run stopped. Nothing was drafted or queued. Alert written to runs/work/alerts/alert-2026-12-22-20261221T134236523427Z.json
 exit code: 2
-memory checksum before: 6f1a6064bedf326727035b22483f5f262a70125b03a9b25919d8da88690f34c3
-memory checksum after:  6f1a6064bedf326727035b22483f5f262a70125b03a9b25919d8da88690f34c3
+memory checksum before: e3688b29d78fa2f500cd1a2fe3f8b5434cd9a0434db7ee99b1dce6e3ef9df44a
+memory checksum after:  e3688b29d78fa2f500cd1a2fe3f8b5434cd9a0434db7ee99b1dce6e3ef9df44a
 memory unchanged: yes

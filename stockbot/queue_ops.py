@@ -61,6 +61,14 @@ class PublishBlocked(Exception):
     """A run stopped with an alert after the last completed run, so approvals may be out of date."""
 
 
+def rules_problem(con, pack: Pack, row) -> str | None:
+    """The reason a draft no longer fits the rules as they are now (they may have changed since it was written), or None."""
+    payload = db.loads(row["payload"], {})
+    item = con.execute("SELECT data FROM items WHERE item_id=?", (payload.get("item_id"),)).fetchone() if row["kind"] == "ad" else None
+    problem = validate.breaks_rules(pack, row["kind"], row["channel"], payload, db.loads(item["data"], {}) if item else None)
+    return f"the rules changed since this was drafted: {problem}" if problem else None
+
+
 def still_valid(con, pack: Pack, row) -> str | None:
     """Re-check at publish time. Returns the reason an approved item no longer holds, or None."""
     adv = pack["advertise"]
@@ -71,6 +79,9 @@ def still_valid(con, pack: Pack, row) -> str | None:
             if item and item["status"] in adv["statuses"]:
                 return f"{item_id} is for sale again"
         return None
+    broken = rules_problem(con, pack, row)
+    if broken:
+        return broken
     prices = {payload.get("item_id"): payload.get("price")} if row["kind"] == "ad" else payload.get("prices", {})
     for item_id in db.loads(row["item_ids"], []):
         item = con.execute("SELECT * FROM items WHERE item_id=?", (item_id,)).fetchone()
@@ -140,6 +151,8 @@ def publish(con, pack: Pack, out_dir: Path, force: bool = False) -> dict:
                 if row["kind"] == "email":  # the next run looks again: the reason may have passed
                     con.executemany("INSERT OR IGNORE INTO email_owed(email, item_id) VALUES (?,?)",
                                     [(row["recipient"], i) for i in db.loads(row["item_ids"], [])])
+                elif row["kind"] == "ad" and rules_problem(con, pack, row):  # written under older rules: the next run writes it again
+                    con.execute("UPDATE items SET owed=1 WHERE item_id=?", (db.loads(row["payload"], {}).get("item_id"),))
                 continue
             payload = db.loads(row["payload"], {})
             if row["kind"] == "ad":

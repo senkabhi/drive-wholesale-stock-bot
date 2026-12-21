@@ -265,6 +265,47 @@ def check_text(text: str, *, pack: Pack, allowed_prices: set[int], allowed_numbe
     return problems
 
 
+def breaks_rules(pack: Pack, kind: str, channel: str | None, payload: dict, item_data: dict | None = None) -> str | None:
+    """Why a stored draft no longer fits the rules as they stand now, or None. Rules can change between the run that
+    wrote a draft and the moment it is approved or published; what was right then is checked again against today's file."""
+    footer = pack.footer
+    if kind == "ad":
+        spec = pack["channels"].get(channel or "")
+        if not spec:
+            return f"the rules no longer list the channel '{channel}'"
+        fields = as_dict(payload.get("fields"))
+        for name, limit in spec["fields"].items():
+            text = str(fields.get(name) or "")
+            if not text:
+                return f"{channel}.{name} is required by the rules and this draft has none"
+            if len(text) > limit:
+                return f"{channel}.{name} is {len(text)} characters and the limit is {limit}"
+        if str(fields.get(spec["footer_field"], "")).count(footer) != 1:
+            return f"the draft does not carry the business line as the rules give it ('{footer}')"
+        whole = " ".join(str(v) for v in fields.values())
+        if spec.get("max_hashtags") is not None and len(re.findall(r"#\w", whole)) > spec["max_hashtags"]:
+            return f"{channel} has more hashtags than the limit of {spec['max_hashtags']}"
+        if spec.get("max_emojis") is not None and len(EMOJI.findall(whole)) > spec["max_emojis"]:
+            return f"{channel} has more emojis than the limit of {spec['max_emojis']}"
+        data = item_data or {}
+        names = [str(data.get(f, "")) for f in pack["feed"]["title_fields"] if data.get(f)]
+        hits = banned_hits(whole.replace(footer, " "), pack, names)
+        if hits:
+            return f"wording the rules do not allow: '{hits[0]}'"
+        photos = str(data.get(pack["feed"]["photos"], ""))
+        if photos.isdigit() and int(photos) < pack["advertise"]["min_photos"]:
+            return f"{photos} photos, and the rules need at least {pack['advertise']['min_photos']}"
+    elif kind == "email":
+        rules, body = pack["email"], str(payload.get("body") or "")
+        if body.count(footer) != 1:
+            return f"the email does not carry the business line as the rules give it ('{footer}')"
+        if body.count(rules["unsubscribe_line"]) != 1:
+            return "the email does not carry the unsubscribe line as the rules give it"
+        if len(str(payload.get("subject") or "")) > rules["subject_max"] or len(body) > rules["body_max"]:
+            return "the email is longer than the rules allow"
+    return None
+
+
 def is_soft(problem: str) -> bool:
     return SOFT in problem
 
@@ -274,9 +315,9 @@ def check_price_shown(text: str, *, pack: Pack, price: int | None) -> list[str]:
     if price is None:
         problems = []
         if poa_text.lower() not in text.lower():
-            problems.append(f"a car without a price must say '{poa_text}'")
+            problems.append(f"no price is known, so the copy must say '{poa_text}'")
         if money_in(text):
-            problems.append("a car without a price must show no dollar figure")
+            problems.append("no price is known, so the copy must show no dollar figure")
         return problems
     if money(price) not in text:
         return [f"the price {money(price)} must be shown exactly"]
@@ -327,7 +368,7 @@ def assemble_channel(channel: str, draft: dict, pack: Pack, known: set[str] | No
             problems.append(f"{channel}.{name}: put hashtags in the hashtags list, not in the text")
         if name == spec["footer_field"]:
             if text[-1] not in ".!?":
-                problems.append(f"{channel}.{name} must end with a full sentence, so the dealer line stands on its own")
+                problems.append(f"{channel}.{name} must end with a full sentence, so the business line stands on its own")
             text = join_footer(text, footer, limit)
             if hashtags:
                 text = f"{text}\n\n{' '.join(hashtags)}"
@@ -344,5 +385,5 @@ def assemble_channel(channel: str, draft: dict, pack: Pack, known: set[str] | No
         if count > max_emojis:
             problems.append(f"{channel}: {count} emojis, limit {max_emojis}")
     if fields.get(spec["footer_field"], "").count(footer) != 1:
-        problems.append(f"{channel}: the dealer line must appear exactly once")
+        problems.append(f"{channel}: the business line must appear exactly once")
     return fields, problems

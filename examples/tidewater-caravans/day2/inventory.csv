@@ -1,0 +1,5 @@
+unit,change,year,brand,model,length_ft,berths,price,was,images,state,notes
+T-207,sold,2023,Crusader,Musketeer,20,2,79990,,16,sold,
+T-202,repriced,2021,New Age,Manta Ray,19,2,62900,64500,9,in_stock,Island bed. Air conditioning.
+T-210,added,2020,Jayco,Silverline,25,5,71990,,18,in_stock,"Slide-out, bunks."
+T-203,updated,2015,Bailey,Unicorn,23,4,39900,,6,in_stock,Tidy inside.

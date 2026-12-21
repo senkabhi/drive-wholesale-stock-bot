@@ -39,13 +39,15 @@ ROW_EXTRA = "_row_extra"      # the cells beyond the header, re-joined
 ROW_PROBLEM = "_row_problem"  # set on a row whose cell count does not match the header
 
 
-def read_csv(path: Path, required: list[str] | None = None) -> list[dict]:
-    """Reads a CSV strictly: a broken quote, a repeated column or a missing required column is an error, never a guess."""
+def read_csv(path: Path, required: list[str] | None = None, rename: dict | None = None) -> list[dict]:
+    """Reads a CSV strictly: a broken quote, a repeated column or a missing required column is an error, never a guess.
+    `rename` maps this file's own column names to the names the rules use, so a new data source needs no code."""
+    rename = {clean_value(str(k)): str(v) for k, v in (rename or {}).items()}
     with path.open(encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle, strict=True)
         if reader.fieldnames is None:
             return []
-        names = [clean_value(n or "") for n in reader.fieldnames]
+        names = [rename.get(n, n) for n in (clean_value(n or "") for n in reader.fieldnames)]
         repeated = sorted({n for n in names if n and names.count(n) > 1})
         if repeated:
             raise csv.Error(f"column name used more than once: {repeated}")
@@ -54,7 +56,7 @@ def read_csv(path: Path, required: list[str] | None = None) -> list[dict]:
             raise csv.Error(f"missing columns {missing}")
         rows = []
         for raw in reader:
-            row = {clean_value(k): clean_value(v if isinstance(v, str) else "") for k, v in raw.items() if k is not None}
+            row = {rename.get(clean_value(k), clean_value(k)): clean_value(v if isinstance(v, str) else "") for k, v in raw.items() if k is not None}
             if not any(row.values()):
                 continue
             if None in raw:
@@ -66,20 +68,15 @@ def read_csv(path: Path, required: list[str] | None = None) -> list[dict]:
         return rows
 
 
-def read_feed(path: Path, required: list[str]) -> list[dict]:
+def read_feed(path: Path, required: list[str], rename: dict | None = None) -> list[dict]:
     if not path.exists():
         raise FeedError(f"stock feed file is missing: {path}")
     if not path.is_file():
         raise FeedError(f"stock feed path is not a file: {path}")
     try:
-        with path.open(encoding="utf-8-sig", newline="") as handle:
-            header = [clean_value(h) for h in next(csv.reader(handle), None) or []]
-        if not header:
+        if path.stat().st_size == 0 or not path.read_text(encoding="utf-8-sig").strip():
             raise FeedError(f"stock feed file is empty: {path}")
-        missing = [c for c in required if c not in header]
-        if missing:
-            raise FeedError(f"stock feed file is missing columns {missing}: {path}")
-        rows = read_csv(path, required)
+        rows = read_csv(path, required, rename)
     except (OSError, UnicodeDecodeError, csv.Error) as exc:
         raise FeedError(f"stock feed file is unreadable: {path} ({exc})") from exc
     if not rows:
@@ -87,14 +84,14 @@ def read_feed(path: Path, required: list[str]) -> list[dict]:
     return rows
 
 
-def read_optional(path: Path, required: list[str] | None = None) -> list[dict] | None:
+def read_optional(path: Path, required: list[str] | None = None, rename: dict | None = None) -> list[dict] | None:
     """None when the file is absent; raises FeedError when present but unreadable or missing a column the rules rely on."""
     if not path.exists():
         return None
     try:
         if not path.is_file():
             raise OSError("not a file")
-        return read_csv(path, required)
+        return read_csv(path, required, rename)
     except (OSError, UnicodeDecodeError, csv.Error) as exc:
         raise FeedError(f"data file is unreadable: {path} ({exc})") from exc
 

@@ -4,12 +4,19 @@ business:
   name: Drive Wholesale
   footer: "Drive Wholesale, Arundel. DL 3337856"
   handoff_owner: Shane
+  item_noun: car                  # what one line of the feed is called in reasons and flags
 
 files:
   feed: stock_feed.csv            # the key data file: missing or unreadable stops the run
   watch_list: watch_list.csv
   unsubscribe_log: unsubscribe_log.csv
   replies: replies.csv
+
+# A data source with other column names needs no code: map its names to the names used in this file, per file.
+#   rename:
+#     feed: {unit: stock_no, change: feed_event, images: photos}
+#     watch_list: {email_address: email, consent: opted_in}
+rename: {}
 
 feed:
   max_field_length: 60            # a make, model, variant or stock number longer than this is flagged, not advertised
@@ -22,6 +29,7 @@ feed:
   description: description
   title_fields: [year, make, model, variant]
   detail_fields: [year, make, model, variant, km]
+  detail_labels: {km: km}         # what a detail is called in the email's list line (a column length_ft would be "ft")
   required_columns: [stock_no, feed_event, year, make, model, price, photos, status]
   numeric_fields: [year, km, photos]   # read as whole numbers: 114,888 and 114888.0 and "114888 km" are 114888
   # What each structured field may look like. A value that does not fit is flagged, never advertised.
@@ -130,8 +138,16 @@ replies:
   # An opt-out is recorded on the spot only when it arrives on one of these channels, which tie the words to the
   # address. Said anywhere else, it goes to a person and that address gets no email until they resolve it.
   optout_channels: [email]
-  # Categories the analyst may return. Every one except "unsubscribe" becomes a hand-off.
-  categories: [unsubscribe, price_negotiation, delivery_question, sold_car_enquiry, viewing_request, other]
+  # Categories the analyst may return, each with the one line it is given. Every one except "unsubscribe" becomes
+  # a hand-off. "unsubscribe" and "other" must stay; the rest can be changed, added or removed here.
+  categories:
+    unsubscribe: the person only asks to stop being contacted.
+    price_negotiation: offers or asks for a different price.
+    delivery_question: asks about shipping or delivery.
+    sold_car_enquiry: "asks about a car that is sold: its status in 'items_this_reply_is_about' is sold, or it is named in 'recently_sold_items'."
+    viewing_request: wants to see, inspect or test drive the car.
+    other: anything else, including anything you are unsure about.
+  sold_category: sold_car_enquiry  # a reply about a sold car that the analyst filed under other or viewing_request is moved here
 
 copy:
   # Never allowed in any ad or email, whatever the feed says.

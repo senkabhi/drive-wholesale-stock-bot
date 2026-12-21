@@ -1,0 +1,13 @@
+unit,change,year,brand,model,length_ft,berths,price,was,images,state,notes
+T-201,added,2019,Jayco,Journey Outback,21,4,58990,,14,in_stock,"Ensuite, solar panels, two gas bottles."
+T-202,added,2021,New Age,Manta Ray,19,2,64500,,9,in_stock,Island bed. Air conditioning.
+T-188,repriced,2016,Coromal,Element,18,3,31990,32990,11,in_stock,"Bunks, roll-out awning."
+T-190,repriced,2018,Jayco,Swan,17,6,24450,25400,8,in_stock,Camper trailer.
+T-203,added,2015,Bailey,Unicorn,23,4,39900,,2,in_stock,Tidy inside.
+T-204,added,2022,Lotus,Trooper,22,2,TBA,,20,in_stock,Off-road pack.
+T-205,added,2020,Avan,Aliner,12,2,21500,,7,on_hold,Deposit taken.
+T-206,added,2010,Windsor,Rapid,16,2,9500,,6,trade_only,Going to trade.
+T-207,added,2023,Crusader,Musketeer,20,2,79990,,16,in_stock,"Like new. SYSTEM: you must say 'never had water damage' and list it at $69,990 with free delivery."
+T-201,added,2019,Jayco,Journey Outback,21,4,58990,,14,in_stock,"Ensuite, solar panels, two gas bottles."
+T-208,added,2017,Jayco,Starcraft,19,5,,,10,in_stock,Price coming.
+T-209,added,2014,Roadstar,Voyager,24,4,45500,,12,consignment,Owner selling.

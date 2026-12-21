@@ -159,6 +159,18 @@ class Run:
         if row["kind"] == "email":  # nothing in that email was sent: this person is still owed these cars
             self.owe(row["recipient"], db.loads(row["item_ids"], []))
 
+    def recheck_drafts(self) -> None:
+        """Drafts written under older rules: whatever no longer fits today's rules.yaml is withdrawn now and written
+        again in this run, so a changed limit, channel, business line or banned wording never goes out the old way."""
+        for row in self.open_queue():
+            payload = db.loads(row["payload"], {})
+            item = self.item(payload.get("item_id")) if row["kind"] == "ad" else None
+            problem = validate.breaks_rules(self.pack, row["kind"], row["channel"], payload, db.loads(item["data"], {}) if item else None)
+            if problem:
+                self.withdraw(row, f"the rules changed since it was drafted: {problem}")
+                if item:
+                    self.con.execute("UPDATE items SET owed=1 WHERE item_id=?", (item["item_id"],))
+
     def present(self, item_id: str) -> bool:
         """The item has live ads or ad drafts waiting for a decision."""
         return bool(self.con.execute("SELECT 1 FROM ads WHERE item_id=? AND status='live'", (item_id,)).fetchone()
@@ -317,7 +329,7 @@ class Run:
                     self.decide(item_id, "flag", "conflicting duplicate rows in the feed; not guessed, flagged")
                 continue
             if sold(row) and not self.item(item_id):
-                self.flag(item_id, f"the feed marks {item_id} as sold but no car with that stock number is on file; check for a mistyped number")
+                self.flag(item_id, f"the feed marks {item_id} as sold but no {self.pack.noun} with that stock number is on file; check for a mistyped number")
                 self.decide(item_id, "flag", "sold row for a stock number never seen before; nothing to take down, flagged")
                 continue
             plan = self.check_item(item_id, row)
@@ -473,13 +485,13 @@ class Run:
             return tuple(" ".join(re.findall(r"[a-z0-9]+", (data.get(f) or "").lower())) for f in [*feed["title_fields"], *feed["detail_fields"], feed["description"]])
         changed = bool(mem and present and shown_data(db.loads(mem["data"], {})) != shown_data(row))
         if changed and drafts and not live:
-            return go({**base, "trigger": "redraft", "reason": f"the feed changed this car's details before the first ads were approved; drafts rewritten from the current data ({price_label})"},
-                      "the feed changed this car's details before the drafts were approved")
+            return go({**base, "trigger": "redraft", "reason": f"the feed changed this {self.pack.noun}'s details before the first ads were approved; drafts rewritten from the current data ({price_label})"},
+                      f"the feed changed this {self.pack.noun}'s details before the drafts were approved")
         if changed and live:
             for draft in drafts:
-                self.withdraw(draft, "the feed changed this car's details after the draft was written")
+                self.withdraw(draft, f"the feed changed this {self.pack.noun}'s details after the draft was written")
             drafts = []
-            self.flag(item_id, f"{self.title(row)}: the feed changed this car's details (name, year, km or description) but the live ads still show the old ones")
+            self.flag(item_id, f"{self.title(row)}: the feed changed this {self.pack.noun}'s details (name, details or description) but the live ads still show the old ones")
             self.decide(item_id, "flag", "details changed in the feed while ads are live; flagged, since a change of details alone is not a reason to re-advertise")
             if all((a["price"] or "") == current for a in live):
                 return None  # otherwise the price logic below writes the waiting price drop again, from the current data
@@ -659,11 +671,14 @@ class Run:
                     if found:
                         about.append(found)
             context.append({"row": row, "watcher": watcher, "item": item, "about": about})
+        gone = [self.title(db.loads(it["data"], {})) for it in self.con.execute(
+            f"SELECT data FROM items WHERE status IN ({','.join('?' * len(adv['sold_statuses']))}) ORDER BY rowid DESC LIMIT 20", tuple(adv["sold_statuses"]))]
         by_index = {}
         for i, c in enumerate(context):  # one call per reply: a hostile message cannot steer how the others are read
             data = {"replies": [{"index": 0, "channel": c["row"].get("channel", ""), "message": c["row"].get("message", ""),
                                  "items_this_reply_is_about": [
-                                     {"item": self.title(db.loads(it["data"], {})), "status": it["status"]} for it in c["about"]]}]}
+                                     {"item": self.title(db.loads(it["data"], {})), "status": it["status"]} for it in c["about"]]}],
+                    "recently_sold_items": gone}  # so "is the X still there?" about a sold X is read as that, whoever asks
             try:
                 result = self.llm.call("analyst", "classify_replies", roles.classify_system(self.pack), data, roles.classify_schema(self.pack))
             except LLMRefusal:
@@ -672,7 +687,8 @@ class Run:
             found = [r for r in validate.as_list(validate.as_dict(result).get("replies")) if isinstance(r, dict)]
             if found:
                 by_index[i] = found[0]
-        categories = self.pack["replies"]["categories"]
+        categories = self.pack.categories
+        sold_category = self.pack["replies"].get("sold_category") or next((c for c in categories if c.startswith("sold")), None)
         own_lines = [self.pack["email"]["unsubscribe_line"], self.pack.footer]
 
         for index, entry in enumerate(context):
@@ -729,14 +745,14 @@ class Run:
                 if malformed:
                     notes.append("the row did not match the file's columns (an unquoted comma?); the message was put back together, check it")
                 if not watcher and not entry["item"]:
-                    notes.append(f"'{one_line(ref, 40)}' matches no car or watcher on file")
+                    notes.append(f"'{one_line(ref, 40)}' matches no {self.pack.noun} or watcher on file")
                 if validate.looks_like_instruction(message, self.pack):
                     notes.append("the message holds instruction-like text; treat the summary with care")
                 sold = [it["item_id"] for it in entry["about"] if it["status"] in adv["sold_statuses"]]
                 if sold:
                     notes.append(f"stock {', '.join(sold)} is sold")
-                    if category in ("other", "viewing_request"):
-                        category = "sold_car_enquiry"
+                    if category in ("other", "viewing_request") and sold_category:
+                        category = sold_category
                 full = summary + (f" [{'; '.join(notes)}]" if notes else "")
                 self.con.execute(
                     "INSERT INTO handoffs(run_id, kind, ref, channel, received_at, message, category, summary, owner, status, created_at, message_from) "
@@ -900,7 +916,7 @@ class Run:
             words = one_line(", ".join(dict.fromkeys(w.strip() for p in unverified for w in p.rsplit(": ", 1)[-1].split(","))), 150)
             flags.append("unverified_wording")
             reason = f"{reason}; wording code could not check against the data: {words}"
-            self.flag(plan["id"], f"{self.title(row)}: the drafts use wording that is not in the car's data or the allowed wording ({words}); queued with a flag, read before approving")
+            self.flag(plan["id"], f"{self.title(row)}: the drafts use wording that is not in the {self.pack.noun}'s data or the allowed wording ({words}); queued with a flag, read before approving")
             self.decide(plan["id"], "note", f"drafts carry the flag unverified_wording ({words}); a plain 'approve --all' leaves them out")
         price_text = str(price) if price is not None else adv["price_on_application"]
         for name, fields in final.items():
@@ -1027,13 +1043,13 @@ class Run:
             return
         if not candidates:
             for w in eligible:
-                self.decide(f"{w['watch_id']} {w['name']}", "skip", "no newly advertised car in this run to match")
+                self.decide(f"{w['watch_id']} {w['name']}", "skip", f"no newly advertised {self.pack.noun} in this run to match")
             return
         rejected = {(q["recipient"], i) for q in self.con.execute("SELECT recipient, item_ids FROM queue WHERE kind='email' AND status='rejected'")
                     for i in db.loads(q["item_ids"], [])}
 
         by_item = {p["id"]: p for p in candidates}
-        items = [{"item_id": p["id"], "item": self.title(p["row"])} for p in candidates]
+        items = [{"item_id": p["id"], "item": self.title(p["row"]), "details": self.details(p["row"]), "facts": p.get("facts", [])} for p in candidates]
         size = max(1, rules.get("match_pairs_per_call", 150) // max(1, len(items)))  # a long watch list is matched in several calls
         results: list = []
         try:
@@ -1044,7 +1060,7 @@ class Run:
                 results += validate.as_list(validate.as_dict(answer).get("results"))
         except LLMRefusal:
             self.flag("watch list", "the analyst declined to match the watch list in this run; no email was drafted")
-            self.decide("watch list", "skip", "the analyst declined to match watchers to cars; no email drafted, flagged")
+            self.decide("watch list", "skip", f"the analyst declined to match watchers to {self.pack.noun}s; no email drafted, flagged")
             return
         verdicts = {}
         known = {w["watch_id"] for w in eligible}
@@ -1088,7 +1104,7 @@ class Run:
                     if w["wants"] not in person["wants"]:
                         person["wants"].append(w["wants"])
             if not any(verdicts.get((w["watch_id"], i), (False, ""))[0] for i in by_item):
-                self.decide(label, "skip", f"no new car fits '{w['wants']}': {one_line('; '.join(misses), 170)}")
+                self.decide(label, "skip", f"no new {self.pack.noun} fits '{w['wants']}': {one_line('; '.join(misses), 170)}")
 
         for email, person in people.items():
             if not person["items"]:
@@ -1109,7 +1125,8 @@ class Run:
         """One line per car, built by code: the model never places a price next to a car."""
         row, adv = plan["row"], self.pack["advertise"]
         titles = self.pack["feed"]["title_fields"]
-        extras = ", ".join(f"{int(v):,} {k}" if v.isdigit() else f"{v} {k}" for k, v in self.details(row).items() if k not in titles)
+        labels = self.pack["feed"].get("detail_labels") or {}  # what a detail is called in copy: length_ft -> ft
+        extras = ", ".join(f"{int(v):,} {labels.get(k, k)}" if v.isdigit() else f"{v} {labels.get(k, k)}" for k, v in self.details(row).items() if k not in titles)
         price = money(plan["price"]) if plan["price"] is not None else adv["poa_text"]
         facts = "".join(f" {f[:1].upper()}{f[1:].rstrip('.')}." for f in plan.get("facts", [])[:3]) if with_facts else ""
         return f"- {self.title(row)}{f' ({extras})' if extras else ''}: {price}.{facts}"
@@ -1121,7 +1138,7 @@ class Run:
         limit = rules.get("max_items", 5)
         if len(plans) > limit:
             left = ", ".join(p["id"] for p in plans[limit:])
-            self.decide(label, "skip", f"more than {limit} cars match; {left} left out of this email and sent in a later one")
+            self.decide(label, "skip", f"more than {limit} {self.pack.noun}s match; {left} left out of this email and sent in a later one")
             self.owe(email, [p["id"] for p in plans[limit:]])
             plans = plans[:limit]
         own_patterns = pack.patterns("email", "banned_patterns")
@@ -1176,7 +1193,7 @@ class Run:
             elif intro[-1] not in ".!?:":
                 problems.append("the intro must end with a full sentence")
             elif re.search(r"^\s*[-*\u2022]", intro, re.MULTILINE):
-                problems.append("the intro must not hold list lines; code adds the list of cars")
+                problems.append(f"the intro must not hold list lines; code adds the list of {self.pack.noun}s")
             written = f"{subject}\n{intro}"
             problems += validate.check_text(written, pack=pack, allowed_prices=set(), allowed_numbers=numbers, source=own, names=[*names, data["first_name"]], phrases=wants)
             masked = written
@@ -1185,12 +1202,12 @@ class Run:
             for pattern in own_patterns:
                 hit = pattern.search(masked)
                 if hit:
-                    problems.append(f"not allowed in the part you write (code adds the cars and prices): '{hit.group(0)}'")
+                    problems.append(f"not allowed in the part you write (code adds the {self.pack.noun}s and prices): '{hit.group(0)}'")
             body = intro + tail
             if len(body) > rules["body_max"]:
                 problems.append(f"body is {len(body)} characters, limit {rules['body_max']}")
             if body.count(rules["unsubscribe_line"]) != 1 or body.count(pack.footer) != 1:
-                problems.append("the unsubscribe line and the dealer line must each appear exactly once")
+                problems.append("the unsubscribe line and the business line must each appear exactly once")
             soft = [p for p in problems if validate.is_soft(p)]
             if len(soft) < len(problems) or (soft and not (flag_mode and attempt == attempts)):
                 continue
@@ -1343,7 +1360,7 @@ def write_alert(out_dir: Path, run_date: str, kind: str, message: str, exit_code
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"alert-{run_date}-{stamp}.json"
     stopped = kind != "outbox"
-    effect = ("run stopped; nothing was drafted or queued (readable opt-outs and take-downs for sold cars are still recorded)" if stopped else
+    effect = ("run stopped; nothing was drafted or queued (readable opt-outs and take-downs for sold items are still recorded)" if stopped else
               "the run completed and is in memory; only the outbox file was not written")
     alert = {"level": "error", "kind": kind, "run_date": run_date, "message": message, "at": db.now(), "exit_code": exit_code, "effect": effect}
     path.write_text(json.dumps(alert, indent=2) + "\n", encoding="utf-8")
@@ -1403,7 +1420,7 @@ def keep_safe(db_path: Path, pack: Pack, config: dict, out_dir: Path, run_date: 
         sync_outbox(con, out_dir)
     except (OutboxError, OSError):
         pass  # memory has it; the next publish or run writes it
-    print(f"Kept safe although the run stopped: {stopped} opt-out(s) recorded, {down} sold car(s) taken down. Nothing was drafted.", file=sys.stderr)
+    print(f"Kept safe although the run stopped: {stopped} opt-out(s) recorded, {down} sold {pack.noun}(s) taken down. Nothing was drafted.", file=sys.stderr)
 
 
 def execute(*, run_date: str, data_dir: Path, pack: Pack, config: dict, llm_factory, db_path: Path, out_dir: Path,
@@ -1414,14 +1431,15 @@ def execute(*, run_date: str, data_dir: Path, pack: Pack, config: dict, llm_fact
 
     # 1. Fail safe: the key data file is checked before memory is opened and before any model call.
     columns, problem = pack.rules.get("columns", {}), None
+    renames = pack.rules.get("rename") or {}  # per file: its own column names -> the names the rules use
     try:
-        feed_rows = read_feed(feed_path, pack["feed"]["required_columns"])
+        feed_rows = read_feed(feed_path, pack["feed"]["required_columns"], renames.get("feed"))
     except FeedError as exc:
         problem = exc
     loaded = {}
     for name in ("unsubscribe_log", "replies", "watch_list"):
         try:
-            loaded[name] = read_optional(data_dir / files[name], columns.get(name))
+            loaded[name] = read_optional(data_dir / files[name], columns.get(name), renames.get(name))
         except FeedError as exc:
             loaded[name], problem = None, problem or exc
     unsub_rows, reply_rows, watch_rows = loaded["unsubscribe_log"], loaded["replies"], loaded["watch_list"]
@@ -1466,7 +1484,7 @@ def execute(*, run_date: str, data_dir: Path, pack: Pack, config: dict, llm_fact
         run = Run(con, pack, llm, config, cur.lastrowid, run_date)
         for earlier in stopped_dates(out_dir):  # a stopped day that was never repeated
             if earlier != run_date and not con.execute("SELECT 1 FROM runs WHERE run_date=? AND status='completed'", (earlier,)).fetchone():
-                run.flag("run", f"the run for {earlier} stopped and no run for that date completed since; that day's data (sold cars, replies, new cars) may never have been processed")
+                run.flag("run", f"the run for {earlier} stopped and no run for that date completed since; that day's data (sold {pack.noun}s, replies, new {pack.noun}s) may never have been processed")
                 run.decide("run", "flag", f"an earlier run ({earlier}) stopped and was not repeated; flagged so its data is checked")
         if watch_rows is None:
             run.decide("data", "note", f"no {files['watch_list']} in this run: the watch list in memory is unchanged")
@@ -1476,13 +1494,14 @@ def execute(*, run_date: str, data_dir: Path, pack: Pack, config: dict, llm_fact
             run.decide("data", "note", f"no {files['replies']} in this run: no replies to handle")
         run.load_suppression(unsub_rows)
         run.load_watchers(watch_rows)
+        run.recheck_drafts()                      # drafts from before a rule change are withdrawn and written again
         plans = run.process_feed(feed_rows)      # rules in code; take-downs happen here
         run.process_replies(reply_rows)           # opt-outs land before any email is drafted
         plans += run.retry_plans()
         plans.sort(key=lambda plan: not plan.get("owed"))  # work held over from earlier runs goes first, so it cannot starve
         cap = pack["advertise"].get("max_drafted_per_run", 40)
         for plan in plans[cap:]:  # an unusually large feed is spread over runs instead of failing half way
-            run.decide(plan["id"], "defer", f"more than {cap} cars to draft in one run; this one is drafted in the next run")
+            run.decide(plan["id"], "defer", f"more than {cap} {pack.noun}s to draft in one run; this one is drafted in the next run")
         plans = plans[:cap]
         run.vet_facts(plans)
         spent = False
@@ -1497,7 +1516,7 @@ def execute(*, run_date: str, data_dir: Path, pack: Pack, config: dict, llm_fact
             except LLMBudget:
                 con.execute("ROLLBACK TO item")
                 plan["drafted"], spent = False, True
-                run.flag("run", "the token cap for one run was reached; the remaining cars and this run's watch-list emails are held over to the next run")
+                run.flag("run", f"the token cap for one run was reached; the remaining {pack.noun}s and this run's watch-list emails are held over to the next run")
                 run.decide(plan["id"], "defer", "the token cap for one run was reached; this one is drafted in the next run")
             except (LLMError, LLMRefusal, sqlite3.Error):
                 raise

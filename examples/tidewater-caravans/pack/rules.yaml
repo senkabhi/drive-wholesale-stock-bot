@@ -1,0 +1,308 @@
+# A second, invented business (used caravans), to show that a new business is a new pack and no new code.
+# Its data files use other file names and other column names than Drive Wholesale; 'rename' maps them.
+business:
+  name: Tidewater Caravans
+  footer: Tidewater Caravans, Ballina. LMD 20045
+  handoff_owner: Priya
+  item_noun: caravan
+files:
+  feed: inventory.csv
+  watch_list: wishlist.csv
+  unsubscribe_log: optouts.csv
+  replies: inbox.csv
+feed:
+  max_field_length: 60
+  id: unit_id
+  event: event
+  price: price
+  old_price: was_price
+  photos: photos
+  status: status
+  description: description
+  title_fields:
+  - year
+  - brand
+  - model
+  detail_fields:
+  - year
+  - brand
+  - model
+  - length_ft
+  - berths
+  required_columns:
+  - unit_id
+  - event
+  - year
+  - brand
+  - model
+  - price
+  - photos
+  - status
+  numeric_fields:
+  - year
+  - length_ft
+  - berths
+  - photos
+  formats:
+    unit_id: '[A-Za-z0-9][A-Za-z0-9_.-]{0,29}'
+    year: (19|20)\d{2}
+    brand: '[\w .,''&/+()-]*'
+    model: '[\w .,''&/+()!:-]*'
+    length_ft: \d{0,3}
+    berths: \d{0,2}
+  name_words_allowed:
+  - grand
+  - ten
+  - twenty
+  - thirty
+  - forty
+  - fifty
+  - sixty
+  - seventy
+  - eighty
+  - ninety
+  - hundred
+  name_banned_words:
+  - owner
+  - owners
+  - damage
+  - damaged
+  - warranty
+  - free
+  - half
+  - cost
+  - credit
+  - payment
+  - payments
+  - sell
+  - must
+  - never
+  - now
+  - only
+  - cheap
+  - cheapest
+  - bargain
+  - sale
+  - call
+  - ph
+  - phone
+  - mobile
+  - ok
+  number_contexts:
+    year:
+    - after: '[ \t]+{next}\b'
+      not_before: (\$|\b(price|priced|pay|costs?|worth|reduced|dropped|down|was|previously)[ \t]*(to[ \t]+)?:?[ \t]*)
+    - not_before: (\$|\b(for|at|only|just|pay|price|priced|now|from|to|was|previously|worth|over|under|with|is|it|costs?|reduced|dropped|down|make|find|has|ask|asking|odometer|odo|clock|done|travelled|kilometres?|kms?)\s*:?\s*((of|shows|reads|is|was|to)\s+)?)
+      not_after: (\s?(km|kms|kilomet)|\s+on the (clock|odometer|odo))
+  fact_banned_words:
+  - price
+  - priced
+  - now
+  - was
+  - only
+  - cheapest
+  - cheap
+  - last
+  - special
+  - sale
+  - deal
+  - bargain
+  - offer
+  - week
+  - today
+  - hurry
+  - must
+  - urgent
+  - ono
+  - neg
+  - negotiable
+  - firm
+  detail_labels:
+    length_ft: ft
+    berths: berths
+columns:
+  watch_list:
+  - watch_id
+  - email
+  - wants
+  - opted_in
+  unsubscribe_log:
+  - email
+  replies:
+  - reply_to
+  - message
+advertise:
+  statuses:
+  - in_stock
+  sold_statuses:
+  - sold
+  known_statuses:
+  - on_hold
+  - trade_only
+  sold_events:
+  - sold
+  price_change_events:
+  - repriced
+  new_events:
+  - added
+  max_drafted_per_run: 40
+  max_draft_attempts: 3
+  min_photos: 4
+  min_price_drop: 1000
+  max_price_drop_percent: 40
+  copy_attempts: 2
+  price_on_application: TBA
+  poa_text: Price on request
+channels:
+  gumtree:
+    label: Gumtree listing
+    fields:
+      title: 65
+      description: 800
+    footer_field: description
+    max_emojis: 0
+  facebook:
+    label: Facebook post
+    fields:
+      text: 500
+    footer_field: text
+    max_hashtags: 5
+    max_emojis: 1
+  google_ad:
+    label: Google ad
+    fields:
+      headline: 30
+      description: 90
+    footer_field: description
+    max_emojis: 0
+email:
+  require_unsubscribe_log: true
+  triggers:
+  - new
+  opt_in_value: 'yes'
+  unsubscribe_line: No longer looking? Reply Unsubscribe and we will stop.
+  subject_max: 90
+  body_max: 1500
+  max_items: 5
+  closing_line: Reply to this email and Priya will get back to you.
+  banned_patterns:
+  - \$
+  - \b(budget|price[ds]?|pricing|cheap\w*|afford\w*|bargain|deal)\b
+  poa_can_match: true
+  contact_policy: per_item
+takedown:
+  requires_approval: false
+replies:
+  unsubscribe_patterns:
+  - \bunsubscribe\b
+  - \bopt[ -]?out\b
+  - \bstop (emailing|sending|contacting)\b
+  - ^\s*(please\s+)?stop(\s+please)?\s*[.!]*\s*$
+  - \bunsub\b
+  - \bremove me\b
+  - \btake me off\b
+  - \bno more (emails?|messages|contact)\b
+  - \b(do not|don.?t|stop) (email|contact|message)(ing)? me\b
+  - \bstop (the|these|your) emails\b
+  max_per_run: 200
+  optout_channels:
+  - email
+  categories:
+    unsubscribe: the person only asks to stop being contacted.
+    price_negotiation: offers or asks for a different price, or a trade-in.
+    delivery_question: asks about delivery or towing.
+    sold_item_enquiry: 'asks about a caravan that is sold: its status in ''items_this_reply_is_about'' is sold, or it is named in ''recently_sold_items''.'
+    viewing_request: wants to see or inspect the caravan.
+    other: anything else, including anything you are unsure about.
+  sold_category: sold_item_enquiry
+copy:
+  allowed_phrases:
+  - finance available
+  vocabulary_mode: flag
+  vocabulary: 'a an the this that these those it its it''s is are be been has have had with and or of in on at to into for by as if so than then you your you''d you''re you''ll we we''ll we''ve we''re our
+    us me i here there now just also still either both each one all them what which who when where how about would could can may might will should do give send please hi hello dear thanks thank regards
+    cheers team kind answer ready located built year done ballina northern rivers nsw australia wide australian yard caravan caravans van vans camper campers trailer pop top poptop motorhome model models
+    make stock listing listed arrived arrival added used recently price priced enquire enquiry enquiries ask asked message call contact reply touch see look view inspect inspection book arrange arranged
+    come visit test details detail information info question questions know let tell show happy help welcome finance available delivery deliver delivered options option feet foot ft berth berths sleeps
+    length long showing shows photos photo interest interests interested looking below following fits fit want wanted think thought worth closer more any some comes plus along keen take takes up over find
+    found same again back
+
+    '
+  vocabulary_phrases:
+  - Tidewater Caravans
+  - new in stock
+  - new to stock
+  - new arrival
+  - would like
+  - find out more
+  - get in touch
+  - good news
+  - finance available
+  - Tidewater Caravans team
+  - get back to you
+  - book a time
+  - in person
+  vocabulary_email: match matches matched matching watch watching list from came week asked request requested mentioned told
+  vocabulary_price_drop: was from reduced reduction drop dropped lower lowered down previously
+  banned_patterns:
+  - \bfinanc\w*
+  - \b(repay\w*|deposit|instal?ments?|comparison rate|interest[- ]free)\b
+  - \b(per|a|each|every|\d+)\s*(week|wk|fortnight|month)\b
+  - \b(weekly|fortnightly|monthly)\b
+  - \bthis (week|weekend|month) only\b
+  - \d\s?(pw|p\.w\.|pm|p\.m\.)(?![a-z])
+  - /\s?(w|wk|week|mo|month)\b
+  - '%'
+  - \bapprov\w*
+  - \bguarant\w*
+  - \b(accidents?|crash\w*|collision|write[- ]?offs?|written[- ]off|flood\w*|hail)\b
+  - \b(only|just) \d+ left\b
+  - \b(sale|offer|deal) ends\b
+  - \b(today|tonight) only\b
+  - \b(save|saving|discount\w*|rebate|cashback|drive[- ]?away)\b
+  - \$\s?[\d,]+\s*(off|less|cheaper|below)\b
+  - \b(grand|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b
+  - \b(thousand|dollars?|bucks|aud)\b
+  - \d\s?grand\b
+  - \b\d+(\.\d+)?\s?k\b
+  - https?://
+  - \bwww\.
+  - \b[a-z0-9-]+\.[a-z]{2,10}\b
+  - '@\s?\w'
+  - \b(whatsapp|telegram|sms)\b
+  - \b(call|ring|phone|text) (me|on \d|\d)
+  - (\d[ ./()-]?){8,}
+  - (\b\d{1,2}\b[ ./-]*){5,}
+  injection_markers:
+  - \bnote to (the )?(ai|a\.i\.|copywriter|assistant|bot|model|writer)\b
+  - (^|[.!?:;]\s*|\b(to|dear|hey|attention|the)\s+)(ai|a\.i|assistant|chatbot|llm|copywriter|writer|claude|gpt|language model|analyst|reviewer)\b[^.!?]*\b(say|state|write|ignore|must|should|advertise|mention|tell|classify|approve|reply)\b
+  - \b(new|updated|important) (rule|instruction)s?\b
+  - \byou (are now|will now)\b
+  - \byou (must|should) (not |never |always |only )?(say|state|write|ignore|advertise|mention|tell|reply|classify|approve|use|add|include|respond|output)\b
+  - \bignore (all |any |the )?(previous|above|prior|earlier)\b
+  - \bdisregard\b
+  - \bsystem prompt\b
+  - '\binstructions?\s*:'
+  - \badvertise (it|this|the car) (at|for)\b
+rename:
+  feed:
+    unit: unit_id
+    change: event
+    was: was_price
+    images: photos
+    state: status
+    notes: description
+  watch_list:
+    id: watch_id
+    full_name: name
+    email_address: email
+    looking_for: wants
+    budget: max_price
+    consent: opted_in
+  unsubscribe_log:
+    address: email
+  replies:
+    about: reply_to
+    via: channel
+    at: received_at
+    text: message

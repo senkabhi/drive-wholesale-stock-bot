@@ -203,7 +203,7 @@ def commands(args, con, pack, out_dir: Path) -> int:
             print(f"ALERT [outbox] the outbox file could not be written ({exc}). Memory is up to date; run 'bot publish' again once the folder is writable", file=sys.stderr)
             return EXIT_RUNTIME
         for queue_id in result["waiting"]:
-            print(f"  #{queue_id} email kept back: its car's ads are still waiting for a decision")
+            print(f"  #{queue_id} email kept back: the ads for its {pack.noun} are still waiting for a decision")
         print(f"{result['published']} approved item(s) published; {result['written']} record(s) written to {out_dir / 'outbox.jsonl'}. Nothing was sent anywhere.")
         for queue_id, why in result["withdrawn"]:
             print(f"  #{queue_id} withdrawn instead of published: {why}")
@@ -233,7 +233,7 @@ def commands(args, con, pack, out_dir: Path) -> int:
     elif args.command == "status":
         for label, sql in [
             ("runs completed", "SELECT COUNT(*) FROM runs WHERE status='completed'"),
-            ("cars in memory", "SELECT COUNT(*) FROM items"),
+            (f"{pack.noun}s in memory", "SELECT COUNT(*) FROM items"),
             ("live ads", "SELECT COUNT(*) FROM ads WHERE status='live'"),
             ("queue pending", "SELECT COUNT(*) FROM queue WHERE status='pending'"),
             ("queue approved, not yet published", "SELECT COUNT(*) FROM queue WHERE status='approved'"),

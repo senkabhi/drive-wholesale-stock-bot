@@ -18,7 +18,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
-uv run pytest               # 384 tests, no key or network needed
+uv run pytest               # 397 tests, no key or network needed
 scripts/three_runs.sh       # the three hand-back runs, results in runs/
 ```
 
@@ -53,7 +53,7 @@ Exit codes: `0` done, `2` a data file is missing or unreadable (nothing drafted)
 | 2 | Day 2, 2026-12-22, with the changes, the new watcher and the replies | 10609 taken down, 10636 re-advertised at $19,480, 10710 advertised, 1 email, 1 opt-out, 2 hand-offs |
 | 3 | Day 2 again with `stock_feed.csv` removed | exit code 2, an alert file, no model call, memory byte-identical |
 
-The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.31 for Run 1, 11 calls and US$0.09 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
+The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.32 for Run 1, 11 calls and US$0.09 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
 
 ## How it is built
 
@@ -193,7 +193,29 @@ The brief leaves these open; each is one setting in `rules.yaml`.
 
 ## A new business or a rule change
 
-Nothing about cars is hard-coded in the pipeline. To point it at another business, add a folder under `skills/` with its own `SKILL.md` and `rules.yaml` (column names, statuses, thresholds, channels and limits, dealer line, reply categories) and pass `--pack skills/<name>`. A rule change is an edit to `rules.yaml`; `tests/test_pipeline.py::test_rule_change_is_one_edit` shows one.
+Nothing about cars is in the code. A business is one folder: `SKILL.md` (rules and tone in prose, read by the writer and the reviewer) and `rules.yaml` (the same rules as values, enforced by code). `examples/tidewater-caravans/` is a second, invented business that runs on the same code with different file names, column names, statuses, thresholds, channels, reply categories and wording:
+
+```bash
+uv run bot --pack examples/tidewater-caravans/pack --state /tmp/van/bot.db --out /tmp/van/out run --date 2026-12-21 --data examples/tidewater-caravans/day1
+```
+
+It was run with real Claude API calls for both days and gave the right outcome for every row; the tests run it offline.
+
+To point the bot at a new business, copy a pack folder and change, in this order:
+
+| In `rules.yaml` | What it sets |
+|---|---|
+| `business` | Name, the line every ad must show, who gets hand-offs, what one item is called in reasons (`item_noun`) |
+| `files` and `rename` | The data file names, and a map from that source's column names to the names the rules use: no code for a new data source |
+| `feed` | Which column is the id, event, price, photos, status and description; which columns make the title and the details |
+| `advertise` | Statuses that may be advertised, sold statuses and events, minimum photos, minimum price drop, the no-price marker and its wording |
+| `channels` | Each channel's fields and character limits, hashtag and emoji limits, where the business line goes |
+| `email`, `replies` | Opt-in value, unsubscribe line, contact policy; reply categories, each with the one line the analyst is given |
+| `copy` | Words and phrases the writer may use beyond the item's own data, and wording that is never allowed |
+
+Then rewrite `SKILL.md` for the business. Run it once with `STOCKBOT_FAKE_LLM=1` first: that checks the pack, the files and every rule in code in a few seconds and costs nothing.
+
+**When a rule changes between runs.** Edit `rules.yaml` and run again; a file that cannot work (a business line too long for a channel, a missing category, a mistyped limit) stops the run with a clear message. Drafts written before the change are checked against the rules as they are now, at the start of the next run and again at publish: a draft that no longer fits (channel limit, removed channel, business line, photo minimum, newly banned wording) is withdrawn with the reason and written again under the new rules, including one that a person had already approved. Ads that are already live are not rewritten; that needs a new version through the queue.
 
 ## Schedule
 
@@ -211,4 +233,6 @@ A non-zero exit code is the signal to alert on. Approval and publishing stay man
 - **B1, the MCP server**, is not built. The natural shape is a small stdio server exposing `read_feed`, `log_contact` and `create_handoff` over the same SQLite file.
 - A stopped run records opt-outs and sold-car take-downs only. A car that went to deposit, a new car or a reply that needs a person waits until that day's run is repeated; publishing is blocked in the meantime, and the next run flags a stopped day that was skipped.
 - A reply cannot be authenticated beyond the `reply_to` value the data gives.
+- A draft rewritten because the rules changed is written as a plain listing: a price-drop draft loses its "was $X" line. Live ads are not rewritten after a rule change.
+- Claude calls run one after another: the three runs take about two and a half minutes. Drafting cars in parallel would cut that.
 - After a partial approval (two of three channels approved), a later correction or small price change withdraws the third draft and does not write it again; the withdrawal has a reason line, and the channel comes back when the car is next re-advertised.

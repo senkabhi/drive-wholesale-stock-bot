@@ -20,6 +20,7 @@ class FakeLLM:
 
     def call(self, role: str, task: str, system: str, data: dict, schema: dict) -> dict:
         self.calls.append((role, task))
+        self.schema = schema
         if task in self.overrides:
             return self.overrides[task](data)
         return getattr(self, task)(data)
@@ -49,7 +50,8 @@ class FakeLLM:
                 elif "luxury suv" in wants:
                     ok = "range rover" in title
                 else:
-                    ok = all(word in title for word in wants.split())
+                    text = " ".join([title, *map(str, item.get("details", {}).values()), *item.get("facts", [])]).lower()
+                    ok = all(word in title or word in text for word in wants.split() if word not in ("with", "for", "a", "the", "and"))
                 results.append({"watch_id": w["watch_id"], "item_id": item["item_id"], "match": ok,
                                 "reason": "fits the requested type" if ok else "different type of vehicle"})
         return {"results": results}
@@ -64,7 +66,8 @@ class FakeLLM:
             elif "$" in msg or "take" in msg:
                 cat = "price_negotiation"
             elif sold:
-                cat = "sold_car_enquiry"
+                names = self.schema["properties"]["replies"]["items"]["properties"]["category"]["enum"]
+                cat = next((n for n in names if n.startswith("sold")), "other")
             elif "ship" in msg or "deliver" in msg:
                 cat = "delivery_question"
             else:
@@ -81,6 +84,18 @@ class FakeLLM:
         facts = " ".join(f"{f}." for f in data["facts"])
         body = f"{data['item']}. {km}. {price}.{drop} {facts} Message Drive Wholesale to enquire.".replace("  ", " ")
         short = f"{data['item']}, {price}."
+        if "marketplace" not in data["channels"]:  # any other business pack: fill every field of every channel it defines
+            generic = f"{data['item']}. {price}.{drop} {facts} Message us to enquire.".replace("  ", " ")
+            out = {}
+            for name, spec in data["channels"].items():
+                fields = {f: generic if n >= len(generic) else short if n >= len(short) else data["item"][:n] for f, n in spec["character_budget"].items()}
+                if not any(price in v for v in fields.values()):
+                    longest = max(spec["character_budget"], key=spec["character_budget"].get)
+                    fields[longest] = short
+                if "max_hashtags" in spec:
+                    fields["hashtags"] = ["#instock"]
+                out[name] = fields
+            return out
         return {
             "marketplace": {"title": data["item"][:100], "description": body},
             "instagram": {"caption": body, "hashtags": ["#goldcoastcars", "#usedcars"]},

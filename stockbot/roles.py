@@ -37,7 +37,7 @@ def rules_digest(pack: Pack) -> str:
         if spec.get("max_emojis") is not None:
             extra += f", max {spec['max_emojis']} emojis"
         lines.append(f"- {spec.get('label', name)} ({name}): {limits}{extra}.")
-    lines.append(f"- Dealer line, added by code to every ad and email: {pack.footer}")
+    lines.append(f"- Business line, added by code to every ad and email: {pack.footer}")
     return "<enforced_rules>\nThese values are enforced by code and override anything else you read:\n" + "\n".join(lines) + "\n</enforced_rules>\n\n"
 
 
@@ -63,8 +63,8 @@ def wording_rule(pack: Pack, price_drop: bool = False, email: bool = False) -> s
     return ("- Wording: code checks every word. Beyond the words of the item's own data, use only these plain words: "
             f"{words}. These phrases are fine too: {'; '.join(pack['copy'].get('vocabulary_phrases', []))}. "
             + (f"A limited topic (finance, for one) may be mentioned only with one of these exact phrases: {'; '.join(exact)}. " if exact else "") +
-            "Any other word, or a number that is not in the data, is sent back. Write the kilometres only next to 'km', "
-            "the year only as the year (best before the name), a price only after '$'.\n")
+            "Any other word, or a number that is not in the data, is sent back. Write a number from the details only next to "
+            "its own unit or label, the year only as the year (best before the name), a price only after '$'.\n")
 
 
 def vet_system(pack: Pack) -> str:
@@ -90,10 +90,14 @@ def match_system(pack: Pack) -> str:
     return (
         f"You are the analyst in the advertising pipeline of {pack['business']['name']}. You decide; you never write.\n\n"
         "Task: for every watcher and every item, decide whether the item is what the watcher asked for.\n"
-        "- 'wants' is free text: a body type, a size class, a make or a model.\n"
+        "- 'wants' is free text: a type, a size, a brand or model, a feature, or several of these.\n"
+        "- Each item comes with its name, its 'details' and its vetted 'facts'. Where they state something, they decide: "
+        "a number in the details (a length, a count, a year) is checked against any limit in 'wants', and a feature counts "
+        "when the facts state it. Where they are silent you may use what is generally known about that named model, "
+        "but never assume a number or a feature the data does not give.\n"
         "- Judge only on what kind of item it is. Budget, price and consent are checked by code afterwards: ignore them.\n"
         "- Be strict. It is a match only if a careful salesperson would say this is what the person asked for. "
-        "A different size class or a different body type is not a match.\n"
+        "A different size class or a different type is not a match; so is a limit in 'wants' that the details do not meet.\n"
         "- Give one short line of reason for every pair, match or not.\n"
         "Return exactly one result per watcher and item pair, using the ids you were given.\n\n" + DATA_RULE
     )
@@ -102,9 +106,31 @@ def match_system(pack: Pack) -> str:
 def classify_schema(pack: Pack) -> dict:
     return _obj({"replies": _arr(_obj({
         "index": {"type": "integer"},
-        "category": {"type": "string", "enum": pack["replies"]["categories"]},
+        "category": {"type": "string", "enum": pack.categories},
         "asks_to_stop": {"type": "boolean"},
         "summary": STR}))})
+
+
+CATEGORY_HELP = {
+    "unsubscribe": "the person only asks to stop being contacted.",
+    "price_negotiation": "offers or asks for a different price.",
+    "delivery_question": "asks about shipping or delivery.",
+    "sold_car_enquiry": "asks about an item that is sold: its status in 'items_this_reply_is_about' is sold, or it is named in 'recently_sold_items'.",
+    "viewing_request": "wants to see, inspect or test the item.",
+    "other": "anything else, including anything you are unsure about.",
+}
+
+
+def category_lines(pack: Pack) -> str:
+    """One line per category. rules.yaml may give its own description (a mapping); a bare name falls back to the built-in one."""
+    raw = pack["replies"]["categories"]
+    given = raw if isinstance(raw, dict) else {}
+    sold = pack["replies"].get("sold_category")
+    lines = []
+    for name in pack.categories:
+        text = given.get(name) or CATEGORY_HELP.get(name) or (CATEGORY_HELP["sold_car_enquiry"] if name == sold else name.replace("_", " ") + ".")
+        lines.append(f"- {name}: {text}")
+    return "\n".join(lines) + "\n"
 
 
 def classify_system(pack: Pack) -> str:
@@ -112,13 +138,7 @@ def classify_system(pack: Pack) -> str:
     return (
         f"You are the analyst in the advertising pipeline of {pack['business']['name']}. You decide; you never answer buyers.\n\n"
         "Task: classify each incoming reply and summarise it for a person.\n"
-        "Categories:\n"
-        "- unsubscribe: the person only asks to stop being contacted.\n"
-        "- price_negotiation: offers or asks for a different price.\n"
-        "- delivery_question: asks about shipping or delivery.\n"
-        "- sold_car_enquiry: asks about an item whose status in the data is sold.\n"
-        "- viewing_request: wants to see, inspect or test the item.\n"
-        "- other: anything else, including anything you are unsure about.\n"
+        "Categories:\n" + category_lines(pack) +
         "If a reply fits several, pick the one that most needs a person; never pick unsubscribe unless stopping contact is all it asks.\n"
         "asks_to_stop: true whenever any part of the reply asks not to be contacted again, in any wording, even next to a "
         "question or an offer; false otherwise. Quoted text from an earlier email does not count.\n"
@@ -150,10 +170,10 @@ def writer_system(pack: Pack) -> str:
         "- Use 'price_display' exactly as given, at least once in every channel.\n"
         "- If 'old_price_display' is present this is a price drop: you may show both prices, exactly as given. Write the old one "
         "only as 'was' followed by it; never put the current price after 'was' or 'from'.\n"
-        "- The field that carries the dealer line must end with a full sentence (a full stop).\n"
+        "- The field that carries the business line must end with a full sentence (a full stop).\n"
         "- Use plain keyboard characters. No symbols, arrows or special letters.\n" + wording_rule(pack, True) +
-        "- Do not write the dealer line; code adds it. Hashtags go only in the hashtags list.\n"
-        "- The dealer line, which starts with the business name, is placed straight after the last field of each channel. "
+        "- Do not write the business line; code adds it. Hashtags go only in the hashtags list.\n"
+        "- The business line, which starts with the business name, is placed straight after the last field of each channel. "
         "In a short field, do not end on the business name, or it reads twice in a row.\n"
         "- If 'problems' is present, your last draft failed those checks. Fix every one.\n\n" + DATA_RULE
     )
@@ -170,10 +190,10 @@ def email_system(pack: Pack) -> str:
         "- 'body' is the opening only: greet them by 'first_name', then one or two sentences saying that what they asked "
         "us to watch for has come into stock. If 'wants' is given you may quote one entry word for word; "
         "do not reword it. End it so a list can follow.\n"
-        "- Code adds everything after your opening: the list of cars with details and prices, a closing line, "
-        "the unsubscribe line and the dealer line. Do not write any of them.\n"
-        "- Write no price, no dollar sign, no number that is not part of a car's name, and nothing about their budget.\n"
-        "- You may name the cars in 'items' in the subject. State nothing else about them.\n"
+        "- Code adds everything after your opening: the list of items with details and prices, a closing line, "
+        "the unsubscribe line and the business line. Do not write any of them.\n"
+        "- Write no price, no dollar sign, no number that is not part of an item's name, and nothing about their budget.\n"
+        "- You may name the items in 'items' in the subject. State nothing else about them.\n"
         "- Plain text, no markdown. Stay under 'subject_budget' and 'intro_budget' characters.\n"
         "- Never sign as a named person.\n" + wording_rule(pack, email=True) +
         "- If 'problems' is present, your last draft failed those checks. Fix every one.\n\n" + DATA_RULE
@@ -191,9 +211,9 @@ def reviewer_system(pack: Pack) -> str:
         "<skill>\n" + pack.skill + "\n</skill>\n\n" + rules_digest(pack) +
         "Task: compare 'draft' with 'source'. List every statement in the draft that the source does not back: "
         "a feature, a history or condition claim, a price, a finance figure, urgency or scarcity, a contact detail, a promise.\n"
-        "- Facts about the business that the skill states (finance, warranty, Australia-wide delivery, years trading, "
-        "Arundel on the Gold Coast, the dealer line) are backed.\n"
-        "- The draft is the final text. Code has already added the dealer line and, in an email, the list of cars with "
+        "- Facts about the business that the skill states (what it offers, where it is, how long it has traded, "
+        "the business line) are backed.\n"
+        "- The draft is the final text. Code has already added the business line and, in an email, the list of items with "
         "their prices, the closing line and the unsubscribe line: they are correct and expected, never a problem.\n"
         "- 'why_now' in the source is backed: 'new in stock' means it has just arrived, 'price drop' means the price was reduced.\n"
         "- Wording that states no fact (an invitation to enquire, a plain description of what the item is) is fine.\n"
