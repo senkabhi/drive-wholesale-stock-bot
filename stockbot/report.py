@@ -1,11 +1,22 @@
 """Plain-text views of a run, the queue and the hand-offs."""
 from __future__ import annotations
 
+import re
+
 from . import db
 
 
 def _cell(text) -> str:
-    return str(text if text is not None else "").replace("|", "\\|").replace("\n", " ")
+    text = str(text if text is not None else "").replace("\n", " ")
+    return re.sub(r"([\\|\[\]<>`])", r"\\\1", text)  # data never becomes a link, an image, HTML or a table cell
+
+
+FENCE = "`" * 3
+
+
+def _fenced(text: str) -> str:
+    """Text from data goes inside a code fence in the report, so it must not be able to close the fence."""
+    return text.replace(FENCE, "'" * 3)
 
 
 def render_item(row) -> str:
@@ -77,10 +88,10 @@ def render_report(con, run_id: int) -> str:
            "## Decisions, one line each", "", "| Subject | Action | Reason |", "|---|---|---|"]
     for d in con.execute("SELECT * FROM decisions WHERE run_id=? ORDER BY id", (run_id,)):
         out.append(f"| {_cell(d['subject'])} | {_cell(d['action'])} | {_cell(d['reason'])} |")
-    out += ["", "## Hand-offs and flags raised in this run", "", "```", render_handoffs(con, run_id, only_open=False), "```", "",
+    out += ["", "## Hand-offs and flags raised in this run", "", FENCE, _fenced(render_handoffs(con, run_id, only_open=False)), FENCE, "",
             "## Queue items created in this run", ""]
     rows = con.execute("SELECT * FROM queue WHERE run_id=? ORDER BY id", (run_id,)).fetchall()
-    out += ["```", "\n\n".join(render_item(r) for r in rows) if rows else "Nothing was queued.", "```", "",
+    out += [FENCE, _fenced("\n\n".join(render_item(r) for r in rows)) if rows else "Nothing was queued.", FENCE, "",
             "## Claude usage and cost", "", "| Role | Calls | Input | Output | Cache write | Cache read | Cost US$ |", "|---|---|---|---|---|---|---|"]
     for role, u in usage.get("by_role", {}).items():
         out.append(f"| {role} | {u['calls']} | {u['input']} | {u['output']} | {u['cache_write']} | {u['cache_read']} | {u['cost_usd']:.4f} |")

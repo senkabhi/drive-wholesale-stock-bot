@@ -69,7 +69,7 @@ class FakeLLM:
                 cat = "delivery_question"
             else:
                 cat = "other"
-            replies.append({"index": r["index"], "category": cat, "summary": f"Buyer wrote: {r['message'][:120]}"})
+            replies.append({"index": r["index"], "category": cat, "asks_to_stop": cat == "unsubscribe", "summary": f"Buyer wrote: {r['message'][:120]}"})
         return {"replies": replies}
 
     # writer
@@ -88,9 +88,7 @@ class FakeLLM:
         }
 
     def write_email(self, data):
-        lines = [f"- {i['item']}, {int(i['details']['km']):,} km, {i['price_display']}" for i in data["items"]]
-        body = (f"Hi {data['first_name']},\n\nYou asked us to watch for {' / '.join(data['wants'])}. "
-                "This has just come into stock:\n\n" + "\n".join(lines) + "\n\nReply to this email to ask about it.")
+        body = f"Hi {data['first_name']},\n\nYou asked us to watch for {' / '.join(data['wants'])}. This has just come into stock:"
         return {"subject": "New in stock: " + data["items"][0]["item"], "body": body}
 
     # reviewer

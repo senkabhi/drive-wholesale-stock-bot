@@ -4,9 +4,9 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from . import db
+from . import db, validate
 from .pack import Pack
-from .pipeline import append_outbox
+from .pipeline import blocking_alert, outbox_ids, sync_outbox
 
 
 def decide(con, ids: list[int], status: str, by: str, note: str = "") -> tuple[int, list[int]]:
@@ -16,7 +16,7 @@ def decide(con, ids: list[int], status: str, by: str, note: str = "") -> tuple[i
     if not by.strip():
         raise ValueError("a decision must name who made it")
     changed, skipped = 0, []
-    for queue_id in ids:
+    for queue_id in dict.fromkeys(ids):
         cur = con.execute(
             "UPDATE queue SET status=?, decided_at=?, decided_by=?, note=? WHERE id=? AND status='pending'",
             (status, db.now(), by.strip(), note, queue_id),
@@ -28,20 +28,37 @@ def decide(con, ids: list[int], status: str, by: str, note: str = "") -> tuple[i
     return changed, skipped
 
 
-def pending_ids(con) -> list[int]:
-    return [r["id"] for r in con.execute("SELECT id FROM queue WHERE status='pending' ORDER BY id")]
+def pending_ids(con, include_flagged: bool = True) -> list[int]:
+    """Pending ids. A flagged draft (for example suspicious feed text) is left out unless asked for."""
+    rows = con.execute("SELECT id, flags FROM queue WHERE status='pending' ORDER BY id").fetchall()
+    return [r["id"] for r in rows if include_flagged or not db.loads(r["flags"], [])]
 
 
-def read_approvals_file(path: Path) -> list[tuple[int, str, str]]:
-    """CSV with columns id, decision (approve or reject), note."""
-    decisions = []
+APPROVE = {"approve", "approved", "yes", "y", "ok"}
+REJECT = {"reject", "rejected", "no", "n"}
+
+
+def read_approvals_file(path: Path) -> tuple[list[tuple[int, str, str]], list[str]]:
+    """CSV with columns id, decision (approve or reject), note. Returns (decisions, lines that could not be read)."""
+    decisions, unread = [], []
     with path.open(encoding="utf-8-sig", newline="") as handle:
-        for row in csv.DictReader(handle):
-            raw_id = (row.get("id") or "").strip()
-            verdict = (row.get("decision") or "").strip().lower()
-            if raw_id.isdigit() and verdict in ("approve", "reject"):
-                decisions.append((int(raw_id), "approved" if verdict == "approve" else "rejected", (row.get("note") or "").strip()))
-    return decisions
+        reader = csv.DictReader(handle)
+        names = {(n or "").strip().lower(): n for n in reader.fieldnames or []}
+        if "id" not in names or "decision" not in names:
+            raise ValueError("an approvals file needs the columns 'id' and 'decision'")
+        for number, row in enumerate(reader, 2):
+            raw_id = (row.get(names["id"]) or "").strip()
+            verdict = (row.get(names["decision"]) or "").strip().lower()
+            note = (row.get(names.get("note", "")) or "").strip() if "note" in names else ""
+            if raw_id.isdigit() and len(raw_id) < 16 and verdict in APPROVE | REJECT:
+                decisions.append((int(raw_id), "approved" if verdict in APPROVE else "rejected", note))
+            elif raw_id or verdict:
+                unread.append(f"line {number}: id '{raw_id}', decision '{verdict}'")
+    return decisions, unread
+
+
+class PublishBlocked(Exception):
+    """A run stopped with an alert after the last completed run, so approvals may be out of date."""
 
 
 def still_valid(con, pack: Pack, row) -> str | None:
@@ -49,20 +66,40 @@ def still_valid(con, pack: Pack, row) -> str | None:
     adv = pack["advertise"]
     payload = db.loads(row["payload"], {})
     if row["kind"] == "takedown":
+        for item_id in db.loads(row["item_ids"], []):
+            item = con.execute("SELECT * FROM items WHERE item_id=?", (item_id,)).fetchone()
+            if item and item["status"] in adv["statuses"]:
+                return f"{item_id} is for sale again"
         return None
     prices = {payload.get("item_id"): payload.get("price")} if row["kind"] == "ad" else payload.get("prices", {})
     for item_id in db.loads(row["item_ids"], []):
         item = con.execute("SELECT * FROM items WHERE item_id=?", (item_id,)).fetchone()
         if not item or item["status"] not in adv["statuses"]:
             return f"{item_id} is no longer for sale"
+        if item["flagged"]:
+            return f"{item_id} no longer meets the requirements to be advertised"
         if (item["price"] or "") != (prices.get(item_id) or ""):
             return f"the price of {item_id} changed after this was drafted"
+        if validate.price_in_doubt(pack, item["price"], item["ok_price"]):
+            return f"the price of {item_id} is waiting for a person to confirm it"
     if row["kind"] == "email":
         email = row["recipient"]
+        for item_id in db.loads(row["item_ids"], []):  # an email is only about cars that are advertised
+            if not con.execute("SELECT 1 FROM ads WHERE item_id=? AND status='live'", (item_id,)).fetchone() and not con.execute(
+                    "SELECT 1 FROM queue WHERE kind='ad' AND status IN ('pending','approved') AND item_ids=?", (db.dumps([item_id]),)).fetchone():
+                return f"{item_id} has no ads live or waiting, so there is nothing to point this person to"
         if con.execute("SELECT 1 FROM suppression WHERE email=?", (email,)).fetchone():
             return f"{email} has unsubscribed"
-        if not con.execute("SELECT 1 FROM watchers WHERE email=? AND opted_in=1", (email,)).fetchone():
+        entries = con.execute("SELECT * FROM watchers WHERE email=?", (email,)).fetchall()
+        if not entries or not all(w["opted_in"] for w in entries):
             return f"{email} is no longer opted in"
+        if con.execute("SELECT 1 FROM handoffs WHERE category='possible_unsubscribe' AND status='open' AND lower(message_from)=?", (email,)).fetchone():
+            return f"{email} may have asked to stop; waiting for a person to confirm"
+        caps = [w["max_price"] for w in entries]
+        for item_id in db.loads(row["item_ids"], []):
+            price = prices.get(item_id) or ""
+            if price.isdigit() and all(c is not None and (c < 0 or int(price) > c) for c in caps):
+                return f"{item_id} is now over the budget on the watch list"
         for item_id in db.loads(row["item_ids"], []):
             if con.execute("SELECT 1 FROM contacts WHERE email=? AND item_id=?", (email, item_id)).fetchone():
                 return f"{email} was already contacted about {item_id}"
@@ -71,18 +108,38 @@ def still_valid(con, pack: Pack, row) -> str | None:
     return None
 
 
-def publish(con, pack: Pack, out_dir: Path) -> dict:
-    """Writes every approved item to the outbox file, after re-checking it still holds."""
-    result = {"published": 0, "withdrawn": []}
+def publish(con, pack: Pack, out_dir: Path, force: bool = False) -> dict:
+    """Marks every approved item that still holds as published, then writes those to the outbox file.
+
+    Memory is committed first and the file is written from it, so a crash in between is repaired on the next
+    publish or run: what the outbox log does not list yet gets written, and nothing is ever written twice.
+    """
+    result = {"published": 0, "withdrawn": [], "written": 0, "waiting": []}
+    live = lambda item_id: con.execute("SELECT 1 FROM ads WHERE item_id=? AND status='live'", (item_id,)).fetchone()
+    outbox_ids(out_dir)  # raises a clear error before anything changes if the file is damaged
+    if not force:
+        alert = blocking_alert(con, out_dir)
+        if alert:
+            raise PublishBlocked(alert)
     con.execute("BEGIN IMMEDIATE")
     try:
+        alert = None if force else blocking_alert(con, out_dir)  # again, now that no run can be half way through
+        if alert:
+            raise PublishBlocked(alert)
         rows = con.execute("SELECT * FROM queue WHERE status='approved' ORDER BY id").fetchall()
-        ready = []
+        touched: set[str] = set()
         for row in rows:
+            if row["kind"] == "email" and any(not live(i) and con.execute(
+                    "SELECT 1 FROM queue WHERE kind='ad' AND status='pending' AND item_ids=?", (db.dumps([i]),)).fetchone() for i in db.loads(row["item_ids"], [])):
+                result["waiting"].append(row["id"])  # its car's ads are still waiting for a decision: the email goes out after them
+                continue
             problem = still_valid(con, pack, row)
             if problem:
                 con.execute("UPDATE queue SET status='withdrawn', note=? WHERE id=?", (f"withdrawn at publish: {problem}", row["id"]))
                 result["withdrawn"].append((row["id"], problem))
+                if row["kind"] == "email":  # the next run looks again: the reason may have passed
+                    con.executemany("INSERT OR IGNORE INTO email_owed(email, item_id) VALUES (?,?)",
+                                    [(row["recipient"], i) for i in db.loads(row["item_ids"], [])])
                 continue
             payload = db.loads(row["payload"], {})
             if row["kind"] == "ad":
@@ -93,6 +150,7 @@ def publish(con, pack: Pack, out_dir: Path) -> dict:
                 version = con.execute("SELECT COALESCE(MAX(version),0)+1 v FROM ads WHERE item_id=? AND channel=?", (item_id, channel)).fetchone()["v"]
                 con.execute("INSERT INTO ads(item_id, channel, version, status, queue_id, price, published_at) VALUES (?,?,?,?,?,?,?)",
                             (item_id, channel, version, "live", row["id"], payload.get("price"), db.now()))
+                touched.add(item_id)
             elif row["kind"] == "email":
                 for item_id in db.loads(row["item_ids"], []):
                     con.execute("INSERT OR IGNORE INTO contacts(email, item_id, queue_id, sent_at) VALUES (?,?,?,?)",
@@ -101,14 +159,18 @@ def publish(con, pack: Pack, out_dir: Path) -> dict:
                 for item_id in db.loads(row["item_ids"], []):
                     con.execute("UPDATE ads SET status='taken_down', ended_at=?, end_reason='approved take-down' WHERE item_id=? AND status='live'",
                                 (db.now(), item_id))
-            ready.append(row)
-        # File first, then the status change: the outbox never writes a queue id twice, so a retry is safe.
-        append_outbox(out_dir, ready)
-        for row in ready:
             con.execute("UPDATE queue SET status='published' WHERE id=?", (row["id"],))  # the DB trigger refuses anything not approved
+            result["published"] += 1
+        for item_id in sorted(touched):  # one channel's new version rejected while the others went out: say so, do not loop
+            shown = con.execute("SELECT channel, price FROM ads WHERE item_id=? AND status='live' ORDER BY channel", (item_id,)).fetchall()
+            if len({a["price"] for a in shown}) > 1:
+                summary = f"{item_id}: live ads show different prices ({', '.join(a['channel'] + ' ' + str(a['price']) for a in shown)}); a newer version was not approved for every channel"
+                if not con.execute("SELECT 1 FROM handoffs WHERE kind='flag' AND ref=? AND summary=? AND status='open'", (item_id, summary)).fetchone():
+                    con.execute("INSERT INTO handoffs(run_id, kind, ref, summary, owner, status, created_at) VALUES (?,?,?,?,?,?,?)",
+                                (rows[0]["run_id"], "flag", item_id, summary, pack.owner, "open", db.now()))
         con.execute("COMMIT")
     except Exception:
         con.execute("ROLLBACK")
         raise
-    result["published"] = len(ready)
+    result["written"] = sync_outbox(con, out_dir)
     return result

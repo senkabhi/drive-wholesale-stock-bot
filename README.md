@@ -18,7 +18,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
-uv run pytest               # 36 tests, no key or network needed
+uv run pytest               # 384 tests, no key or network needed
 scripts/three_runs.sh       # the three hand-back runs, results in runs/
 ```
 
@@ -27,16 +27,19 @@ Step by step:
 ```bash
 uv run bot run --date 2026-12-21 --data data/day1   # Day 1: check, decide, draft, queue
 uv run bot queue                                    # what waits for approval, with the reason for each
-uv run bot approve --all --by Shane                 # or: --id 3 7   or: --file approvals.csv
+uv run bot approve --all --up-to 21 --by Shane      # or: --run 1   or: --id 3 7   or: --file approvals.csv
 uv run bot reject --id 12 --by Shane --note "tone"
 uv run bot publish                                  # approved items -> out/outbox.jsonl
 uv run bot run --date 2026-12-22 --data data/day2   # Day 2: new stock, new watchers, replies
 uv run bot handoffs                                 # Shane's list: reply hand-offs and flags
+uv run bot resolve --id 4 --by Shane                # close a hand-off (--unsubscribe confirms an opt-out)
 uv run bot report --run 2                           # every decision of a run, one line each
 uv run bot status
 ```
 
-Exit codes: `0` done, `2` a data file is missing or unreadable (nothing drafted), `3` a model call failed (run rolled back).
+Exit codes: `0` done, `2` a data file is missing or unreadable (nothing drafted), `3` a model call failed (run rolled back; readable opt-outs and take-downs for sold cars are still recorded).
+
+`approve --all` needs `--up-to <last id you read>` or `--run <n>`, so a draft queued after you looked is never approved unseen; `bot queue` prints the exact command. Drafts that carry a flag (suspicious feed text, or wording code could not check against the data) are left out unless you add `--include-flagged` or approve them by id. `bot run` refuses a date more than a week ahead or earlier than the last run, since either is almost always a typo; `--any-date` overrides. After a run stops with an alert, `bot publish` refuses until a run completes, because yesterday's approvals may no longer hold (`--force` overrides).
 
 `STOCKBOT_FAKE_LLM=1` swaps Claude for a deterministic stand-in, for tests and dry runs without a key.
 
@@ -50,7 +53,7 @@ Exit codes: `0` done, `2` a data file is missing or unreadable (nothing drafted)
 | 2 | Day 2, 2026-12-22, with the changes, the new watcher and the replies | 10609 taken down, 10636 re-advertised at $19,480, 10710 advertised, 1 email, 1 opt-out, 2 hand-offs |
 | 3 | Day 2 again with `stock_feed.csv` removed | exit code 2, an alert file, no model call, memory byte-identical |
 
-The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.25 for Run 1, 9 calls and US$0.07 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
+The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.31 for Run 1, 11 calls and US$0.09 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
 
 ## How it is built
 
@@ -68,7 +71,7 @@ ingest  ->  check rules  ->  decide and match  ->  draft copy  ->  validate  -> 
 | Role | Job | Sees | Returns |
 |---|---|---|---|
 | analyst | vets which facts in a description an ad may state; matches watch-list wants ("small SUV") to cars; classifies replies and summarises them for Shane | structured rows | JSON in a fixed schema |
-| writer | writes the three ads per car and the watch-list emails, using the Skill | only vetted facts and feed fields, never the raw description or raw replies | JSON in a fixed schema |
+| writer | writes the three ads per car, and the subject and opening of each watch-list email, using the Skill. The list of cars and prices in an email is built by code | only vetted facts and feed fields, never the raw description or raw replies | JSON in a fixed schema |
 | reviewer | checks each finished draft for claims the data does not back | the draft and its source data | pass, or a list of problems |
 
 No role is given tools. Each can only return JSON, which code then checks.
@@ -92,10 +95,10 @@ No role is given tools. Each can only return JSON, which code then checks.
 | Req | How |
 |---|---|
 | R1 orchestrator, two or more roles | `pipeline.py` calls the analyst, the writer and the reviewer |
-| R2 approval queue in code | Drafts are inserted as `pending`. Only `bot approve` moves them to `approved`, and it records who. `bot publish` writes only `approved` rows. SQLite triggers refuse any other path to `published`, even from a direct SQL statement (`tests/test_pipeline.py::test_nothing_reaches_the_outbox_without_approval`) |
-| R3 memory | SQLite: cars, ads, queue, contacts, suppression, watchers, hand-offs, decisions, runs. `contacts` is unique on (email, car). The suppression table cannot be deleted from |
+| R2 approval queue in code | Drafts are inserted as `pending`. Only `bot approve` moves them to `approved`, and it records who. `bot publish` writes only `approved` rows. SQLite triggers refuse any other path to `published`, any change to a draft's content, any rewrite of who decided, and any delete, even from a direct SQL statement (`tests/test_pipeline.py::test_nothing_reaches_the_outbox_without_approval`, `tests/test_edge_cases.py::test_insert_or_replace_cannot_slip_past_the_gate`) |
+| R3 memory | SQLite: cars, ads, queue, contacts, suppression, watchers, hand-offs, decisions, runs. `contacts` is unique on (email, car). Contact records and opt-outs cannot be deleted or changed. An outbox log records what was written to the file, so moving or rotating the file never replays anything |
 | R4 Day 2 | Sold cars: live ads taken down in the same run, open drafts withdrawn. Price drops: new drafts, old versions superseded on publish. Replies: opt-outs recorded, everything else becomes a hand-off to Shane with a one-line summary |
-| R5 fail safe | The feed is read and validated before memory is opened and before any model call. Missing, empty, header-only, wrong columns or undecodable: alert file, exit code 2, nothing else happens |
+| R5 fail safe | The feed is read and validated before memory is opened and before any model call. Missing, empty, header-only, wrong or repeated columns, broken quoting or undecodable: alert file, exit code 2, nothing else happens. The same goes for a watch list, unsubscribe log or replies file that is present but lacks a column the rules rely on. Publishing is then blocked until a run completes |
 | R6 one-line reasons | Every skip, match, flag, hand-off, take-down and withdrawal writes a row to `decisions`; `bot report` prints them |
 | R7 Skill | `skills/drive-wholesale/SKILL.md` |
 | B2 run log | `out/run_log.jsonl` and the report: counts, tokens and cost per role and per run |
@@ -120,23 +123,60 @@ No role is given tools. Each can only return JSON, which code then checks.
 | Amy unsubscribes by reply | Suppressed for good under her email, which covers W-1 and W-5; no confirmation is sent |
 | Dan asks about the Range Rover that sold overnight | Hand-off to Shane; code adds "stock 10609 is sold" to the summary |
 
-Beyond the brief's data, tests also cover: conflicting duplicate rows, a status that changes away from available, an approved draft whose car sells before publishing, a pending email whose recipient unsubscribes, a price that changes between approval and publishing, a re-run of the same day, and a model failure halfway through a run.
+## Edge cases beyond the brief's data
+
+`tests/test_edge_cases.py` covers these, each with a reason line in the report:
+
+| Area | What happens |
+|---|---|
+| Price | Small drops add up: the comparison is with the price buyers see on the live ad, so $300 then $200 re-advertises. A price change before approval rewrites the drafts and the waiting email. A rise on a live ad is flagged. A first-sight price change with no old price is flagged, not guessed |
+| Status | A car that goes to deposit loses its ads; back to available, it is advertised again. Sold then relisted works the same way. A status the rules do not know is never advertised, and its text never reaches the outbox |
+| Flags | A car that stops qualifying (photos drop to 3) loses its waiting drafts, and publishing re-checks it |
+| Price typos | A drop of more than 40% is flagged and held on every path (new drafts, held-over cars, emails). `bot resolve --id N` on that flag accepts the price, and the next run advertises it. If the feed is corrected instead, the flag closes by itself. One rule decides it everywhere (ads, emails and again at publish): a price more than `max_price_drop_percent` below the last price that was not in doubt. A yes covers only the price the feed shows at that moment |
+| Feed corrections | A change of year, km, name or description with no price change rewrites drafts that still wait for approval, and flags ads that are already live |
+| Stock numbers | `10628.0`, `010628`, `10628-` and `promo5` are 10628 and PROMO5, so one car never becomes two. A sold row for a number never seen is flagged as a likely typo. Two different rows for one number are flagged; if either says sold, the ads come down |
+| Malformed data | A row with too many or too few cells, a year that is not a year, a formula in a make: flagged, nothing advertised, nothing taken down. `114,888`, `114888.0` and `114888 km` are read as 114888 |
+| Car names | A make, model or variant holding wording ads may not use ("Guaranteed Finance Approved", a phone number, a web address) is flagged, since those fields go into every ad word for word. Real names with such a word (Jeep Grand Cherokee) pass |
+| Status | A status the rules do not know (or a blank one) is never advertised and its ads come down, and it is flagged too, so a broken export cannot quietly empty the yard |
+| Rejections | A rejected car is not drafted again until its price changes, whatever else happens to it in between; a rejected email is never drafted again |
+| Failed copy | Copy that fails the checks twice is tried again in the next run, three runs at most, even when the feed no longer lists the car. One odd model answer costs that one car, not the run |
+| Large feeds | 40 cars are drafted per run; the rest are held over and go first in the next run |
+| Busy days | Replies are read 200 per run and a long watch list is matched in several calls. If the token cap for one run is reached, the run still completes: what is drafted is queued, the rest is held over with a reason |
+| Car never lost | A car that should be advertised stays owed until its drafts are queued: through failed copy, a full run, conflicting rows or a small price change. An unexpected error on one car is flagged and is not counted as failed copy |
+| One channel rejected | If a new version is approved for some channels and rejected for another, the mixed prices are flagged for Shane and the car is not drafted again at that price |
+| Emails owed | An email withdrawn before sending, a car left out of a full email (five cars at most) and an email that failed the checks are picked up again by the next run, three tries at most |
+| Watch list | One address with mixed opt-in is not emailed. Two rows for one watch id are flagged. An unreadable budget is not guessed. No email is drafted until one clean unsubscribe log has been loaded (a file with only its header line counts; `require_unsubscribe_log: false` in `rules.yaml` is for a business that keeps none), or while the log holds an entry with no readable address. Cars advertised meanwhile are remembered and matched once emails are allowed. Every cell of a log row is read for addresses, so an unquoted comma cannot hide one |
+| Replies | The same reply delivered twice is handled once. A quoted copy of our own email is not an opt-out. An opt-out from an address not on the watch list is still recorded. An opt-out is recorded on the spot only when the sender's own words, above any quoted text, say so in an email reply. If only the model reads it that way, if the wording sits under a quote, or if it came on another channel, nobody is opted out on a guess: the reply goes to Shane and no email goes to that address until he resolves it (`bot resolve --id N --unsubscribe` confirms it) |
+| Runs | The same inputs twice do nothing. A run for an earlier date than the last one is refused. Two runs at once: the second stops with an alert |
+| Publishing | A crash between memory and the outbox file is repaired on the next publish. A moved outbox file is never replayed. A second memory file writing to the same outbox does not collide. An email is not published when its car has no ads live or waiting, and it is kept back while those ads still wait for a decision. A record cut short by a crash is set aside (`outbox.torn`) and written again |
 
 ## Security
 
+The threat model: any text field in the data can be hostile, and any model can be talked into returning anything its schema allows. So the model is never the control.
+
 - **Text in the data is data.** Every model call gets its input as a JSON block and a standing instruction that the block is never an instruction. That is the weak layer. The strong layers are in code:
-  - descriptions are cut at the first instruction-like sentence, and a "fact" survives only if every word of it is in the safe part;
-  - every dollar figure in a draft must equal a feed price; every number of three or more digits must come from the data;
-  - banned wording (repayment figures, accident claims, guarantees) fails a draft whatever the model wrote;
-  - the dealer line and the unsubscribe line are appended by code;
+  - incoming text is normalised first: look-alike characters folded, invisible and control characters removed;
+  - descriptions are cut at the first instruction-like sentence, and a "fact" survives only if it is, word for word, a whole clause of the safe part ("one owner" is not a fact in "not one owner, ex-rental");
+  - instruction-like text or an unexpected format in a make, model, variant, name or wants field means the row is flagged and never sent to a model;
+  - every dollar figure in a draft must equal a feed price; every number of three or more digits must come from the data; on a price drop the old price may appear only as "was $X";
+  - **every word is checked, not only bad ones.** A word a model writes must be in the car's own data (name, details, vetted facts) or in a short list of plain, claim-free words in `rules.yaml`. An invented feature, a history claim, a deadline or a spelled-out phone number needs words that are in neither. Such copy is sent back once; if the words remain, the draft is queued with the flag `unverified_wording`, the words are listed for the approver, and a plain `approve --all` leaves it out (`vocabulary_mode: reject` drops it instead). Hashtags must be made of known words too, or they are removed;
+  - **a number may appear only as what it is**: the price after "$", the kilometres before "km", the year before the name. The odometer reading cannot become a price, and the stock or licence number cannot become a phone number. Letters spaced out to dodge the checks ("N o  a c c i d e n t s") are refused, and runs of blank lines are collapsed;
+  - text with letters from another alphabet (a Cyrillic "a" inside "accident") is not used as a car name or a fact;
+  - whole topics are banned in copy whatever the model wrote or the feed said: finance terms beyond "finance available", accident and write-off history, guarantees, discounts, deadlines, prices in words or shorthand, phone numbers, web and email addresses, social handles. Hashtags are checked too;
+  - outgoing text is plain keyboard characters plus the few the data itself holds, so look-alike letters cannot hide a banned word;
+  - in an email the model writes the greeting and opening only; code writes the list of cars and their prices, so a model cannot move a price to another car;
+  - the dealer line and the unsubscribe line are appended by code and must each appear exactly once;
   - a draft that fails gets one retry with the list of problems, then goes to Shane as a flag instead of the queue.
 - **No way out.** The only network call is to the Claude API. "Publish" appends a line to a local file.
-- **Least data to the model.** Matching sends watch ids and wants, not names or email addresses.
-- **Approval is a separate command** from the run, it names the approver, and the database refuses unapproved publishing.
-- **Publish-time re-check.** An approved item is published only if the car is still available at the same price and the recipient is still opted in, not suppressed and not already contacted.
-- **Atomic runs.** One run is one database transaction. Any failure rolls it back and writes an alert.
-- **Secrets.** The API key is read from the environment or `.env`, which git ignores. Nothing logs it.
-- **Cost guard.** A per-run token cap in `config.yaml`.
+- **Least data to the model.** Matching sends watch ids and wants, not names or email addresses. Each reply is classified in its own call, so one hostile reply cannot steer how the others are read.
+- **Approval is a separate command** from the run, it names the approver, and the database refuses unapproved publishing, edits to a draft, and rewriting or deleting history.
+- **Publish-time re-check.** An approved item is published only if the car is still available, unflagged and at the same price, and the recipient is still opted in on every entry, not suppressed, not on hold, within budget and not already contacted.
+- **Atomic runs.** One run is one database transaction. Any failure rolls it back, writes an alert and blocks publishing until a run completes. Two things are still recorded after a stop, because waiting would hurt someone: opt-outs that are readable without the model (the unsubscribe log, a plain "unsubscribe" reply) and take-downs for cars the feed marks sold. Nothing is drafted. Every stopped day is remembered until a run for that date completes; a later run flags each one that was skipped.
+- **Reports are plain text.** Data is escaped, so a name or a description cannot become a link, an image or HTML in the report.
+- **Secrets and personal data.** The API key is read from the environment or `.env`, which git ignores. Nothing logs it. The memory file, outbox, reports and logs are created readable by the owner only.
+- **Cost guard.** A per-run token cap in `config.yaml` and a cap on cars drafted per run.
+
+Known limits, stated plainly: a reply is tied to a person only by the `reply_to` value in the data, so the data source is trusted to say who wrote it; the memory file refuses changes to approved content, replaced or deleted records, a rewound outbox log, renamed or dropped tables and guards that are missing, foreign or swapped for weaker ones, but someone with file access can still edit rows that have no guard (the watch list, hand-offs) or replace the file; whether a vetted fact is true is the feed's responsibility, the bot only guarantees it is the feed's own words; a price drop of more than 40% is treated as a typo until the limit in `rules.yaml` is raised; and the word check works on words, so it cannot stop a model from rearranging the words of a car's own vetted facts.
 
 ## Assumptions
 
@@ -145,7 +185,7 @@ The brief leaves these open; each is one setting in `rules.yaml`.
 1. **Take-downs do not wait for approval** (`takedown.requires_approval: false`). The rule says a sold car's ads come down "in the same run", and a take-down can only remove ads. It is still written to the outbox and listed in the report.
 2. **"Never contact twice" means never twice about the same car**, plus one email per person per run (`email.contact_policy: per_item`). `once_ever` gives the stricter reading.
 3. **A POA car can match a watcher on type** (`email.poa_can_match: true`). The email says "Enquire for price" and never claims the car fits the budget.
-4. **Watch-list emails are triggered only by cars new to the feed**, not by price drops (`email.triggers: [new]`).
+4. **Watch-list emails are triggered only by cars new to the feed**, not by price drops (`email.triggers: [new]`). A watcher who joins later is told about cars that arrive after that, not about stock already advertised.
 5. **An unsubscribe gets no confirmation email.** The stop is immediate.
 6. **On Day 1 a `price_change` row is judged by the feed's own old price**, since memory is empty.
 7. **Tone.** The brief mentions a tone section but includes none, so the Skill uses a plain, factual dealer voice with Australian spelling.
@@ -169,6 +209,6 @@ A non-zero exit code is the signal to alert on. Approval and publishing stay man
 ## Not finished
 
 - **B1, the MCP server**, is not built. The natural shape is a small stdio server exposing `read_feed`, `log_contact` and `create_handoff` over the same SQLite file.
-- Replies are matched to cars and watchers by the id in `reply_to` only.
-- A watch-list email about several cars is withdrawn as a whole if one of them sells before approval; the person is not re-matched for the others.
-- There is no "close hand-off" command; hand-offs stay open in the list.
+- A stopped run records opt-outs and sold-car take-downs only. A car that went to deposit, a new car or a reply that needs a person waits until that day's run is repeated; publishing is blocked in the meantime, and the next run flags a stopped day that was skipped.
+- A reply cannot be authenticated beyond the `reply_to` value the data gives.
+- After a partial approval (two of three channels approved), a later correction or small price change withdraws the third draft and does not write it again; the withdrawal has a reason line, and the channel comes back when the car is next re-advertised.

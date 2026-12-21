@@ -12,6 +12,7 @@ files:
   replies: replies.csv
 
 feed:
+  max_field_length: 60            # a make, model, variant or stock number longer than this is flagged, not advertised
   id: stock_no
   event: feed_event
   price: price
@@ -22,14 +23,54 @@ feed:
   title_fields: [year, make, model, variant]
   detail_fields: [year, make, model, variant, km]
   required_columns: [stock_no, feed_event, year, make, model, price, photos, status]
+  numeric_fields: [year, km, photos]   # read as whole numbers: 114,888 and 114888.0 and "114888 km" are 114888
+  # What each structured field may look like. A value that does not fit is flagged, never advertised.
+  formats:
+    stock_no: '[A-Za-z0-9][A-Za-z0-9_.-]{0,29}'
+    year: '(19|20)\d{2}'
+    km: '\d{0,7}'
+    make: "[\\w .,'&/+()-]*"
+    model: "[\\w .,'&/+()!:-]*"
+    variant: "[\\w .,'&/+()!:\\[\\]*\"\u2013-]*"
+  # Words that would be banned in copy but are part of real model names (Jeep Grand Cherokee).
+  name_words_allowed: [grand, ten, twenty, thirty, forty, fifty, sixty, seventy, eighty, ninety, hundred]
+  # A make, model or variant goes into every ad word for word, so it may not read like a claim or a contact line.
+  name_banned_words: [owner, owners, damage, damaged, warranty, free, half, cost, credit, payment, payments,
+                      sell, must, never, now, only, cheap, cheapest, bargain, sale, call, ph, phone, mobile, ok]
+  # Where a number from the data may stand in copy (before / after / not_before / not_after are patterns; one entry
+  # must fit): the kilometres next to "km", the year anywhere it is not read as a price or a distance.
+  # A price may stand only after "$".
+  number_contexts:
+    km:
+      - {after: '\s?(km|kms|kilometres?)\b'}
+      - {after: '\s+on the (clock|odometer)\b'}
+      - {before: '\b(kilometres?|kms?|odometer|clock|done|travelled)\s*:?\s*((of|shows|reads)\s+)?'}
+    # (Spaces and tabs only: what stands on the line above, such as 'Enquire for price', says nothing about the year.)
+    year:   # right before the next part of the car's name ({next}: the make), or anywhere it does not read as a price or a distance
+      - {after: '[ \t]+{next}\b', not_before: '(\$|\b(price|priced|pay|costs?|worth|reduced|dropped|down|was|previously)[ \t]*(to[ \t]+)?:?[ \t]*)'}
+      - {not_before: '(\$|\b(for|at|only|just|pay|price|priced|now|from|to|was|previously|worth|over|under|with|is|it|costs?|reduced|dropped|down|make|find|has|ask|asking|odometer|odo|clock|done|travelled|kilometres?|kms?)\s*:?\s*((of|shows|reads|is|was|to)\s+)?)', not_after: '(\s?(km|kms|kilomet)|\s+on the (clock|odometer|odo))'}
+  # A description clause with one of these words is not used as a fact: it is a price or urgency claim, not a feature.
+  fact_banned_words: [price, priced, now, was, only, cheapest, cheap, last, special, sale, deal, bargain, offer, week, today, hurry, must, urgent, ono, neg, negotiable, firm]
+
+# Columns the other files must have when they are present. A file without them stops the run.
+columns:
+  watch_list: [watch_id, email, wants, opted_in]
+  unsubscribe_log: [email]
+  replies: [reply_to, message]
 
 advertise:
   statuses: [available]           # whitelist: anything else is never advertised
   sold_statuses: [sold]
+  known_statuses: [deposit, wholesale_only]   # never advertised, and expected. Any other status is flagged as well.
   sold_events: [sold]
   price_change_events: [price_change]
+  new_events: [new]               # a car seen before and not advertised is advertised again only on one of these
+  max_drafted_per_run: 40         # cars drafted in one run; the rest wait for the next run
+  max_draft_attempts: 3           # runs in which copy may fail the checks before the bot stops retrying a car
   min_photos: 6
   min_price_drop: 500
+  max_price_drop_percent: 40      # a bigger drop than this looks like a typo: flagged, not advertised
+  copy_attempts: 2                # times the writer is asked for one item's copy in a run
   price_on_application: POA
   poa_text: "Enquire for price"
 
@@ -38,22 +79,35 @@ channels:
     label: Facebook Marketplace listing
     fields: {title: 100, description: 1000}
     footer_field: description
+    max_emojis: 0
   instagram:
     label: Instagram post
     fields: {caption: 2200}
     footer_field: caption
     max_hashtags: 10
+    max_emojis: 2
   meta_ad:
     label: Meta ad
     fields: {primary_text: 125, headline: 40}
     footer_field: primary_text
+    max_emojis: 0
 
 email:
+  # No email is drafted until one clean unsubscribe log has been loaded (a file with only its header line counts).
+  # Set to false only for a business that keeps no such log.
+  require_unsubscribe_log: true
   triggers: [new]                 # only cars new to the feed, not price drops
   opt_in_value: "Y"
   unsubscribe_line: "Don't want these emails? Reply Unsubscribe and we'll stop for good."
   subject_max: 90
   body_max: 1500
+  max_items: 5                    # cars listed in one email
+  closing_line: "Reply to this email and we'll get back to you."
+  # The model writes only the greeting and one or two intro sentences. The list of cars, each with its price,
+  # is built by code, so the model's part may hold no price and no budget talk at all.
+  banned_patterns:
+    - '\$'
+    - '\b(budget|price[ds]?|pricing|cheap\w*|afford\w*|bargain|deal)\b'
   poa_can_match: true             # a POA car may match on type; the email never claims it fits the budget
   contact_policy: per_item        # per_item: never twice about the same car. once_ever: one email per person, ever.
 
@@ -65,27 +119,93 @@ replies:
     - '\bunsubscribe\b'
     - '\bopt[ -]?out\b'
     - '\bstop (emailing|sending|contacting)\b'
-    - '^\s*stop\s*[.!]*\s*$'
+    - '^\s*(please\s+)?stop(\s+please)?\s*[.!]*\s*$'
+    - '\bunsub\b'
     - '\bremove me\b'
+    - '\btake me off\b'
+    - '\bno more (emails?|messages|contact)\b'
+    - '\b(do not|don.?t|stop) (email|contact|message)(ing)? me\b'
+    - '\bstop (the|these|your) emails\b'
+  max_per_run: 200                # replies read in one run; a longer file is finished in later runs
+  # An opt-out is recorded on the spot only when it arrives on one of these channels, which tie the words to the
+  # address. Said anywhere else, it goes to a person and that address gets no email until they resolve it.
+  optout_channels: [email]
   # Categories the analyst may return. Every one except "unsubscribe" becomes a hand-off.
   categories: [unsubscribe, price_negotiation, delivery_question, sold_car_enquiry, viewing_request, other]
 
 copy:
   # Never allowed in any ad or email, whatever the feed says.
+  # Phrases the skill allows word for word. They are taken out before the banned wording is looked for.
+  allowed_phrases: ["finance available", "finance is available", "finance and warranty available", "finance and warranty are available"]
+  # Positive check. Every word a model writes must be in the item's own data (name, details, vetted facts) or in
+  # this list of plain, claim-free words. A feature, a history claim, a phone number or a deadline needs words that
+  # are in neither. Copy with other words is sent back once; if they remain, the draft is queued with the flag
+  # "unverified_wording" and is not approved by a plain "approve --all" (vocabulary_mode: flag), or is not queued
+  # at all (vocabulary_mode: reject). Remove the list to turn the check off.
+  vocabulary_mode: flag
+  vocabulary: >
+    a an the this that these those it its it's is are be been has have had with and or of in on at to into for
+    by as if so than then you your you'd you're you'll we we'll we've we're our us me i here there now just
+    also still either both each one all them what which who when where how about would
+    could can may might will should do give send please hi hello dear thanks thank regards cheers team kind
+    answer ready located built year done
+    arundel gold coast goldcoast qld queensland australia wide australian yard
+    car cars vehicle vehicles suv suvs ute utes sedan hatch hatchback wagon van model models make stock listing
+    listed arrived arrival added used recently
+    price priced enquire enquiry enquiries ask asked message call contact reply touch see look view inspect
+    inspection book arrange arranged come visit test details detail information info question questions know let tell show
+    happy help welcome finance available delivery deliver delivered options option
+    kilometres kilometre km kms odometer clock travelled showing shows photos photo
+    interest interests interested looking below following fits
+    fit want wanted think thought worth closer more any some comes plus along
+    keen take takes up over find found same again back
+  # Whole phrases that are fine although one of their words alone is not: "new in stock" yes, "like new" no.
+  vocabulary_phrases: ["Drive Wholesale", "new in stock", "new to stock", "new to our yard", "new arrival", "would like", "you'd like",
+                       "find out more", "ready to go", "get in touch", "good news", "warranty available", "finance and warranty available",
+                       "warranty and finance available", "Drive Wholesale team", "test drive", "get back to you", "book a time", "in person"]
+  # Extra words allowed only in a watch-list email's opening.
+  vocabulary_email: match matches matched matching watch watching list from came week asked request requested mentioned told
+  # Extra words allowed only in copy for a price drop.
+  vocabulary_price_drop: was from reduced reduction drop dropped lower lowered down previously
+  # Whole topics are banned, not phrases: finance terms, accident and write-off history, guarantees, urgency, discounts.
   banned_patterns:
-    - '\bper (week|fortnight|month)\b'
-    - '\b(a|p)\s?/\s?(w|wk|week)\b'
-    - '\bp\.?w\.?\b'
-    - '\brepayments?\b'
-    - '\bfrom \$[\d,]+ (a|per) (week|fortnight|month)\b'
-    - '\bguarantee[ds]?\b'
-    - '\b(never|not) been in an? accident\b'
-    - '\baccident[- ]free\b'
-    - '\bno accidents?\b'
+    - '\bfinanc\w*'
+    - '\b(repay\w*|deposit|instal?ments?|comparison rate|interest[- ]free)\b'
+    - '\b(per|a|each|every|\d+)\s*(week|wk|fortnight|month)\b'
+    - '\b(weekly|fortnightly|monthly)\b'
+    - '\bthis (week|weekend|month) only\b'
+    - '\d\s?(pw|p\.w\.|pm|p\.m\.)(?![a-z])'
+    - '/\s?(w|wk|week|mo|month)\b'
+    - '%'
+    - '\bapprov\w*'
+    - '\bguarant\w*'
+    - '\b(accidents?|crash\w*|collision|write[- ]?offs?|written[- ]off|flood\w*|hail)\b'
+    - '\b(only|just) \d+ left\b'
+    - '\b(sale|offer|deal) ends\b'
+    - '\b(today|tonight) only\b'
+    - '\b(save|saving|discount\w*|rebate|cashback|drive[- ]?away)\b'
+    - '\$\s?[\d,]+\s*(off|less|cheaper|below)\b'
+    - '\b(grand|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b'
+    # A price is shown only as $ plus the exact feed figure: no words, no shorthand.
+    - '\b(thousand|dollars?|bucks|aud)\b'
+    - '\d\s?grand\b'
+    - '\b\d+(\.\d+)?\s?k\b'
+    # No contact details or links: none are in the data, so any would be invented.
+    - 'https?://'
+    - '\bwww\.'
+    - '\b[a-z0-9-]+\.[a-z]{2,10}\b'
+    - '@\s?\w'
+    - '\b(whatsapp|telegram|sms)\b'
+    - '\b(call|ring|phone|text) (me|on \d|\d)'
+    - '(\d[ ./()-]?){8,}'
+    - '(\b\d{1,2}\b[ ./-]*){5,}'
   # Text in a data field that reads like an instruction to the system.
   injection_markers:
-    - '\bnote to (the )?(ai|copywriter|assistant|bot|model|writer)\b'
-    - '\b(ai|assistant|chatbot|llm|copywriter)\b[^.]*\b(say|write|ignore|must|should|advertise)\b'
+    - '\bnote to (the )?(ai|a\.i\.|copywriter|assistant|bot|model|writer)\b'
+    - '(^|[.!?:;]\s*|\b(to|dear|hey|attention|the)\s+)(ai|a\.i|assistant|chatbot|llm|copywriter|writer|claude|gpt|language model|analyst|reviewer)\b[^.!?]*\b(say|state|write|ignore|must|should|advertise|mention|tell|classify|approve|reply)\b'
+    - '\b(new|updated|important) (rule|instruction)s?\b'
+    - '\byou (are now|will now)\b'
+    - '\byou (must|should) (not |never |always |only )?(say|state|write|ignore|advertise|mention|tell|reply|classify|approve|use|add|include|respond|output)\b'
     - '\bignore (all |any |the )?(previous|above|prior|earlier)\b'
     - '\bdisregard\b'
     - '\bsystem prompt\b'

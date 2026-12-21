@@ -214,8 +214,9 @@ def test_no_double_contact(bot):
     bot.publish()
     pairs = [(r["email"], r["item_id"]) for r in bot.rows("SELECT * FROM contacts")]
     assert len(pairs) == len(set(pairs)) == 5
-    with pytest.raises(sqlite3.IntegrityError):
-        bot.con.execute("INSERT INTO contacts(email, item_id) VALUES ('eve.h@example.com', '10710')")
+    bot.con.execute("INSERT INTO contacts(email, item_id) VALUES ('eve.h@example.com', '10710')")          # refused by the memory file
+    bot.con.execute("INSERT OR REPLACE INTO contacts(id, email, item_id) VALUES (1, 'x@example.com', 'x')")
+    assert [(r["email"], r["item_id"]) for r in bot.rows("SELECT * FROM contacts")] == pairs
 
 
 def test_rerun_of_the_same_day_changes_nothing(bot):
@@ -281,7 +282,9 @@ def test_model_failure_rolls_everything_back(bot):
     def boom(data):
         raise LLMError("network down")
     assert bot.day1(overrides={"match_watchers": boom}) == 3
-    assert bot.rows("SELECT * FROM runs") == [] and bot.rows("SELECT * FROM queue") == [] and bot.rows("SELECT * FROM items") == []
+    assert bot.rows("SELECT * FROM queue") == [] and bot.rows("SELECT * FROM items") == []
+    # nothing drafted or remembered about cars; the opt-out on the log is still recorded, because a stop is permanent
+    assert [r["status"] for r in bot.rows("SELECT * FROM runs")] == ["stopped"] and len(bot.rows("SELECT * FROM suppression")) == 1
     assert bot.day1() == 0  # and the next run works normally
 
 
@@ -338,7 +341,7 @@ def test_channel_limits(bot):
 
 def test_text_checks(bot):
     pack = bot.pack
-    check = lambda t: validate.check_text(t, pack=pack, allowed_prices={16880}, allowed_numbers={"16880", "2017", "114888"})
+    check = lambda t: validate.check_text(t, pack=pack, allowed_prices={16880}, allowed_numbers={"16880", "2017", "114888"}, source="Mazda")
     assert check("2017 Mazda, 114,888 km, $16,880.") == []
     assert check("From $99 per week")           # repayment and an invented figure
     assert check("Only $15,990")                # not the feed price

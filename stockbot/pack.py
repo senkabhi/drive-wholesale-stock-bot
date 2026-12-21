@@ -23,7 +23,7 @@ def load_env(path: Path = ROOT / ".env") -> None:
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
-        key, value = line.split("=", 1)
+        key, value = line.removeprefix("export ").split("=", 1)
         value = value.strip().strip('"').strip("'")
         if value:
             os.environ.setdefault(key.strip(), value)
@@ -32,9 +32,13 @@ def load_env(path: Path = ROOT / ".env") -> None:
 def load_config(path: Path | None = None) -> dict:
     path = path or ROOT / "config.yaml"
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError, UnicodeDecodeError) as exc:
         raise ConfigError(f"cannot read config {path}: {exc}") from exc
+    missing = [k for k in ("pack", "state_db", "out_dir") if not isinstance(config, dict) or not config.get(k)]
+    if missing:
+        raise ConfigError(f"config {path} is missing: {', '.join(missing)}")
+    return config
 
 
 @dataclass
@@ -63,11 +67,26 @@ def load_pack(path: Path) -> Pack:
     try:
         rules = yaml.safe_load((path / "rules.yaml").read_text(encoding="utf-8"))
         skill = (path / "SKILL.md").read_text(encoding="utf-8")
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, yaml.YAMLError, UnicodeDecodeError) as exc:
         raise ConfigError(f"cannot read business pack {path}: {exc}") from exc
+    if not isinstance(rules, dict):
+        raise ConfigError(f"rules.yaml in {path} is empty or not a mapping")
     if skill.startswith("---"):
         skill = skill.split("---", 2)[2].strip()
     for section in ("business", "files", "feed", "advertise", "channels", "email", "takedown", "replies", "copy"):
         if section not in rules:
             raise ConfigError(f"rules.yaml is missing the '{section}' section")
+    needed = {"files": ["feed", "watch_list", "unsubscribe_log", "replies"], "business": ["name", "footer", "handoff_owner"],
+              "feed": ["id", "event", "price", "old_price", "photos", "status", "description", "title_fields", "detail_fields", "required_columns"],
+              "advertise": ["statuses", "sold_statuses", "sold_events", "price_change_events", "min_photos", "min_price_drop", "price_on_application", "poa_text"],
+              "email": ["triggers", "opt_in_value", "unsubscribe_line", "subject_max", "body_max", "closing_line"], "replies": ["categories"]}
+    for section, keys in needed.items():
+        missing = [k for k in keys if not isinstance(rules[section], dict) or k not in rules[section]]
+        if missing:
+            raise ConfigError(f"rules.yaml: section '{section}' is missing {', '.join(missing)}")
+    limit = rules["advertise"].get("max_price_drop_percent", 100)
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not 0 <= limit <= 100:
+        raise ConfigError("rules.yaml: advertise.max_price_drop_percent must be a number from 0 to 100 (leave it out to switch the check off)")
+    if not isinstance(rules["channels"], dict) or not rules["channels"]:
+        raise ConfigError("rules.yaml: 'channels' must list at least one channel")
     return Pack(path=path, rules=rules, skill=skill)

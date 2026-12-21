@@ -11,6 +11,10 @@ class LLMError(Exception):
     """The call failed in a way that should stop the run (auth, network, limits, bad output)."""
 
 
+class LLMBudget(LLMError):
+    """The token cap for one run is reached: finish with what is done and hold the rest over."""
+
+
 class LLMRefusal(Exception):
     """The model declined. The caller turns this into a flag for a person."""
 
@@ -67,12 +71,12 @@ class ClaudeLLM:
         settings = self.config["models"][role]
         cap = self.config.get("max_tokens_per_run")
         if cap and self.usage.total_tokens() > cap:
-            raise LLMError(f"token cap for one run exceeded ({cap})")
+            raise LLMBudget(f"token cap for one run reached ({cap})")
         request = dict(
             model=settings["model"],
             max_tokens=settings.get("max_tokens", 8000),
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-            messages=[{"role": "user", "content": "<data>\n" + json.dumps(data, ensure_ascii=False, indent=1) + "\n</data>"}],
+            messages=[{"role": "user", "content": "<data>\n" + json.dumps(data, ensure_ascii=False, indent=1).replace("<", "\\u003c") + "\n</data>"}],
             output_config={"effort": settings.get("effort", "medium"), "format": {"type": "json_schema", "schema": schema}},
         )
         anthropic = self._anthropic

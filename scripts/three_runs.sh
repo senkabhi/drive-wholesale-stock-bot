@@ -32,7 +32,7 @@ save run1 1
 
 echo
 echo "=== Between the runs: a person approves every Day 1 draft, then publishes to the outbox ==="
-{ bot approve --all --by "${APPROVER:-Senka}"; bot publish; } 2>&1 | tee "$OUT/run1/approval.txt"
+{ bot approve --all --run 1 --include-flagged --by "${APPROVER:-Senka}"; bot publish; } 2>&1 | tee "$OUT/run1/approval.txt"
 save run1 1
 
 echo
