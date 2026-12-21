@@ -209,11 +209,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send(code, json.dumps(data).encode(), "application/json; charset=utf-8")
 
     def do_GET(self):
+        if WATCH and self.path == "/__dev":
+            self.reply(200, {"v": f"{STARTED}:{ui.PAGE.stat().st_mtime_ns}"})
+            return
         if self.path.split("?")[0] not in ("/", "/api/index"):
             self.reply(404, {"ok": False, "message": "not found"})
             return
         nonce = secrets.token_urlsafe(16)
-        self.send(200, ui.page("hosted", nonce, "").encode(), "text/html; charset=utf-8", nonce)
+        html = ui.page("hosted", nonce, "")
+        if WATCH:  # local work only: the page reloads itself when ui.html changes or the server restarts
+            html = html.replace("</body>", f'<script nonce="{nonce}">{RELOAD}</script></body>')
+        self.send(200, html.encode(), "text/html; charset=utf-8", nonce)
 
     def do_POST(self):
         origin, host = self.headers.get("Origin"), self.headers.get("Host", "")
@@ -239,8 +245,34 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, {"ok": False, "message": "Something went wrong on the server. Nothing was changed."})
 
 
+WATCH, STARTED = False, 0
+RELOAD = ("let v=null;setInterval(async()=>{try{const d=await(await fetch('/__dev')).json();"
+          "if(v&&d.v!==v&&!document.querySelector('textarea,.reject'))location.reload();v=v||d.v;}catch(e){}},700);")
+
+
+def watch_code(args: list[str]) -> None:
+    """Local work only: restart this server when a Python file of the package changes."""
+    import os, threading, time
+    files = list(Path(__file__).parent.glob("*.py"))
+    seen = {f: f.stat().st_mtime_ns for f in files}
+
+    def loop():
+        while True:
+            time.sleep(1)
+            if any(f.exists() and f.stat().st_mtime_ns != seen[f] for f in files):
+                os.execv(sys.executable, [sys.executable, "-m", "stockbot.web", *args])
+    threading.Thread(target=loop, daemon=True).start()
+
+
 def main() -> int:
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8770
+    global WATCH, STARTED
+    args = sys.argv[1:]
+    if "--watch" in args:
+        import time
+        WATCH, STARTED = True, time.time_ns()
+        watch_code(args)
+    numbers = [a for a in args if a.isdigit()]
+    port = int(numbers[0]) if numbers else 8770
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"Hosted demo, served locally: http://127.0.0.1:{port}/  (Ctrl+C to stop)")
     try:

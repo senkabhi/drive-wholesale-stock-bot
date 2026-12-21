@@ -225,6 +225,8 @@ The command line is the main interface and everything works without this. For a 
 uv run bot ui --by Shane --open
 ```
 
+While working on the page itself, `uv run python -m stockbot.web 8770 --watch` serves the hosted version locally and reloads the browser when `ui.html` or the Python code changes.
+
 ![Approval desk](docs/approval-desk.jpg)
 
 - **To approve:** one row per car or email with its one-line reason. Open a row to read the copy per channel, with character counts against each limit. Approve or reject one draft, one car, or everything without a flag. A flagged draft is only ever approved one at a time.
