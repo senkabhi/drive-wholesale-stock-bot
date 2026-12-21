@@ -28,6 +28,64 @@ def decide(con, ids: list[int], status: str, by: str, note: str = "") -> tuple[i
     return changed, skipped
 
 
+class EditRefused(ValueError):
+    """An edit made at the desk that the rules do not allow. The draft stays as it was."""
+
+
+def edit(con, pack: Pack, queue_id: int, by: str, fields: dict) -> int:
+    """A person rewrites a pending draft. The stored draft is never changed: it is withdrawn and the edited text becomes
+    a new pending draft, after the same rule checks a model-written draft gets. Returns the id of the new draft."""
+    if not by.strip():
+        raise ValueError("an edit must name who made it")
+    row = con.execute("SELECT * FROM queue WHERE id=?", (queue_id,)).fetchone()
+    if not row or row["status"] != "pending" or row["kind"] not in ("ad", "email"):
+        raise EditRefused("only a draft that is still waiting can be edited")
+    payload = db.loads(row["payload"], {})
+    is_ad = row["kind"] == "ad"
+    old = {k: str(v) for k, v in (payload.get("fields") or {}).items()} if is_ad else {k: str(payload.get(k) or "") for k in ("subject", "body")}
+    new = {}
+    for name, text in old.items():
+        value = fields.get(name, text)
+        if not isinstance(value, str) or len(value) > 6000:
+            raise EditRefused(f"{name} is not usable text")
+        new[name] = validate.model_text(value, keep_newlines="\n" in text or len(text) > 120).strip()
+    if new == old:
+        raise EditRefused("nothing was changed")
+    before, after = " ".join(old.values()), " ".join(new.values())
+    odd = validate.unexpected_characters(after, before)
+    if odd:
+        raise EditRefused(f"the text holds characters that are not allowed ({odd[0]})")
+    known = set(validate.money_in(before))
+    extra = [m for m in validate.money_in(after) if m not in known]
+    if extra:  # a price comes from the feed, never from the desk
+        raise EditRefused(f"${extra[0]:,} is not a price this draft had; prices come from the stock feed")
+    changed = dict(payload)
+    if is_ad:
+        changed["fields"] = new
+    else:
+        changed.update(new)
+    item = con.execute("SELECT data FROM items WHERE item_id=?", (payload.get("item_id"),)).fetchone() if is_ad else None
+    problem = validate.breaks_rules(pack, row["kind"], row["channel"], changed, db.loads(item["data"], {}) if item else None)
+    if problem:
+        raise EditRefused(problem)
+    con.execute("SAVEPOINT desk_edit")
+    try:
+        cur = con.execute(
+            "INSERT INTO queue(run_id, kind, item_ids, channel, recipient, payload, reason, flags, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (row["run_id"], row["kind"], row["item_ids"], row["channel"], row["recipient"], db.dumps(changed),
+             row["reason"].split(" · edited by ")[0] + f" · edited by {by.strip()}", row["flags"], "pending", db.now()))
+        done = con.execute("UPDATE queue SET status='withdrawn', note=? WHERE id=? AND status='pending'",
+                           (f"edited by {by.strip()}: replaced by #{cur.lastrowid}", queue_id))
+        if not done.rowcount:
+            raise EditRefused("only a draft that is still waiting can be edited")
+    except Exception:
+        con.execute("ROLLBACK TO desk_edit")
+        con.execute("RELEASE desk_edit")
+        raise
+    con.execute("RELEASE desk_edit")
+    return cur.lastrowid
+
+
 def pending_ids(con, include_flagged: bool = True) -> list[int]:
     """Pending ids. A flagged draft (for example suspicious feed text) is left out unless asked for."""
     rows = con.execute("SELECT id, flags FROM queue WHERE status='pending' ORDER BY id").fetchall()

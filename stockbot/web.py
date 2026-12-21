@@ -142,7 +142,7 @@ def run(work: Path, pack, config: dict, body: dict) -> dict:
 def handle(body: dict) -> dict:
     """One request from the page: unpack the visitor's memory, do the one thing asked, pack it again."""
     action = body.get("action")
-    if action not in ("state", "run", "decide", "publish", "resolve"):
+    if action not in ("state", "run", "decide", "edit", "publish", "resolve"):
         return {"ok": False, "message": "unknown action"}
     config = load_config()
     config["mcp_data"] = False  # a serverless function should not start child processes; the files are read directly

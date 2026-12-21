@@ -94,6 +94,15 @@ def act(con, pack, out_dir: Path, by: str, action: str, body: dict) -> dict:
         if skipped:
             message += f" {len(skipped)} were no longer pending."
         return {"ok": True, "message": message}
+    if action == "edit":
+        queue_id, fields = body.get("id"), body.get("fields")
+        if not isinstance(queue_id, int) or isinstance(queue_id, bool) or not isinstance(fields, dict) or len(fields) > 12:
+            return {"ok": False, "message": "nothing to edit"}
+        try:
+            new_id = queue_ops.edit(con, pack, queue_id, by, fields)
+        except queue_ops.EditRefused as exc:
+            return {"ok": False, "message": f"Not saved: {exc}."}
+        return {"ok": True, "message": f"Saved as draft #{new_id}. It still needs approval.", "id": new_id}
     if action == "publish":
         try:
             result = queue_ops.publish(con, pack, out_dir)

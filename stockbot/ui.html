@@ -23,7 +23,7 @@ html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
 button, input { font: inherit; color: inherit; }
 h1, h2, h3, p { margin: 0; }
-.shell { display: grid; grid-template-columns: 252px minmax(0, 1fr); min-height: 100vh; }
+.shell { display: grid; grid-template-columns: 276px minmax(0, 1fr); min-height: 100vh; }
 .side { position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto; padding: 22px 14px 18px; border-right: 1px solid var(--line); background: var(--wash); display: flex; flex-direction: column; gap: 20px; }
 .brand { padding: 0 10px; }
 .brand b { display: block; font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
@@ -52,37 +52,86 @@ nav.tabs:empty { display: none; }
 .demo-foot { padding: 12px 10px 0; font-size: 13px; color: var(--ink-3); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .demo-foot input { width: 100%; }
 .fine { margin-top: auto; padding: 0 10px; font-size: 12.5px; line-height: 1.45; color: var(--ink-3); }
+/* Queue rows, drafts and editing */
+.item { box-shadow: 0 1px 2px rgba(27, 36, 48, .04); transition: border-color .15s ease, box-shadow .15s ease; }
+.item:hover { border-color: var(--line-2); }
+.item.open { border-color: var(--blue-line); box-shadow: 0 8px 28px rgba(27, 36, 48, .09); }
+.item.warn { border-left: 3px solid #d9a441; }
+.pill { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+.pill.new { background: var(--blue-wash); color: var(--blue-deep); }
+.pill.drop { background: #e6f4ec; color: var(--ok); }
+.pill.mail { background: #f0ebfb; color: #5a3ea6; }
+.hero { background: linear-gradient(120deg, #e9effd, #f6f1e4); border: 1px solid var(--blue-line); border-radius: var(--r-lg); padding: 16px 20px; margin: 16px 0 8px; }
+.hero > div { flex: 1 1 280px; }
+.hero b { display: block; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
+.hero span { color: var(--ink-2); font-size: 14px; }
+.drafts { padding: 0 20px 18px; background: #fdfcf8; }
+.chans { display: flex; gap: 2px; padding-top: 10px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.chan { border: 0; background: none; padding: 9px 12px; font-size: 14px; font-weight: 550; color: var(--ink-3); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; display: inline-flex; gap: 7px; align-items: center; white-space: nowrap; }
+.chan:hover { color: var(--ink); }
+.chan[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--blue); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--blue); }
+.dot.approved, .dot.published { background: var(--ok); }
+.dot.rejected { background: var(--bad); }
+.dot.withdrawn { background: var(--line-2); }
+.d { padding-top: 16px; }
+.copy { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 4px 16px 14px; }
+.copy.editing { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash); }
+.to { font-size: 13.5px; color: var(--ink-2); padding: 10px 0 9px; border-bottom: 1px solid var(--line); }
+.f { padding-top: 10px; }
+.f textarea, .f input[type="text"] { display: block; width: 100%; margin-top: 4px; padding: 9px 11px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--paper); font: 14.5px/1.55 var(--sans); color: var(--ink); resize: vertical; }
+.f label .over { color: var(--bad); font-weight: 600; }
+.acts { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+.acts .push { margin-left: auto; }
+.hint { font-size: 13px; color: var(--ink-3); flex: 1 1 220px; }
+.err { margin-top: 10px; padding: 9px 12px; border-radius: 8px; background: var(--bad-wash); border: 1px solid var(--bad-line); color: var(--bad); font-size: 14px; }
+
 /* Dark sidebar */
-.side { background: #121a30; border-right: 0; color: #c7cfe2; padding: 24px 14px 20px; }
-.brand { display: grid; grid-template-columns: 34px 1fr; column-gap: 11px; align-items: center; padding: 0 8px; }
-.brand::before { content: ""; grid-row: 1 / 3; width: 34px; height: 34px; border-radius: 9px; background: linear-gradient(140deg, #5b7dff, #2143b5); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18); }
-.brand b { color: #fff; font-size: 16.5px; line-height: 1.2; }
-.brand span { color: #8d98b3; font-size: 12.5px; }
-.side .tab { color: #b3bdd4; min-height: 40px; padding: 0 12px; }
-.side .tab:hover { background: rgba(255, 255, 255, .06); color: #fff; }
-.side .tab[aria-selected="true"] { background: rgba(255, 255, 255, .11); color: #fff; box-shadow: none; }
-.side .tab .n { min-width: 26px; text-align: center; padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, .09); color: #b3bdd4; font-size: 12.5px; font-weight: 600; }
-.side .tab[aria-selected="true"] .n { background: #4a6cf0; color: #fff; }
-.side .demo { border-top-color: rgba(255, 255, 255, .1); }
-.side .cap { color: #7f8aa6; padding: 0 12px; }
-.side .step { color: #8d98b3; padding: 7px 12px; }
-.side .step i { background: transparent; border-color: rgba(255, 255, 255, .24); color: #a9b3ca; }
+.side { background: #111930; border-right: 0; color: #c7cfe2; padding: 20px 16px; gap: 0; }
+.brand { display: grid; grid-template-columns: 38px 1fr; column-gap: 12px; align-items: center; padding: 2px 6px 18px; border-bottom: 1px solid rgba(255, 255, 255, .08); }
+.brand::before { content: attr(data-mark); grid-row: 1 / 3; width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; color: #fff; font-size: 13.5px; font-weight: 700; letter-spacing: .03em;
+  background: linear-gradient(145deg, #6384ff, #2143b5); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 4px 12px rgba(33, 67, 181, .45); }
+.brand b { color: #fff; font-size: 16px; line-height: 1.25; align-self: end; }
+.brand span { color: #8490ad; font-size: 12.5px; align-self: start; }
+.side nav.tabs { padding: 14px 0; gap: 3px; }
+.side .tab { position: relative; color: #aab5cd; min-height: 40px; padding: 0 10px 0 14px; border-radius: 9px; font-size: 14.5px; transition: background-color .15s ease, color .15s ease; }
+.side .tab:hover { background: rgba(255, 255, 255, .05); color: #fff; }
+.side .tab[aria-selected="true"] { background: rgba(99, 132, 255, .16); color: #fff; box-shadow: none; }
+.side .tab[aria-selected="true"]::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: #6384ff; }
+.side .tab .n { min-width: 26px; text-align: center; padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, .08); color: #aab5cd; font-size: 12px; font-weight: 600; }
+.side .tab[aria-selected="true"] .n { background: #5273f2; color: #fff; }
+.side .demo { border-top: 1px solid rgba(255, 255, 255, .08); padding-top: 18px; }
+.side .cap { display: flex; justify-content: space-between; align-items: baseline; color: #8490ad; padding: 0 6px 0 14px; margin-bottom: 8px; }
+.side .cap span:last-child { font-weight: 500; font-variant-numeric: tabular-nums; }
+.side .meter { height: 3px; border-radius: 3px; background: rgba(255, 255, 255, .09); margin: 0 6px 12px 14px; overflow: hidden; }
+.side .meter i { display: block; height: 100%; border-radius: 3px; background: #2fae74; transition: width .3s ease; }
+.side .meter i.q0 { width: 0; } .side .meter i.q1 { width: 25%; } .side .meter i.q2 { width: 50%; } .side .meter i.q3 { width: 75%; } .side .meter i.q4 { width: 100%; }
+.side .steps { gap: 0; }
+.side .step { position: relative; color: #8490ad; padding: 9px 10px 9px 14px; grid-template-columns: 22px 1fr; gap: 6px 11px; border-radius: 10px; }
+.side .step:not(:last-child)::after { content: ""; position: absolute; left: 24.5px; top: 34px; bottom: -8px; width: 1px; background: rgba(255, 255, 255, .13); }
+.side .step.done:not(:last-child)::after { background: rgba(47, 174, 116, .55); }
+.side .step i { width: 22px; height: 22px; background: #111930; border-color: rgba(255, 255, 255, .22); color: #aab5cd; position: relative; z-index: 1; }
 .side .step.done { color: #c7cfe2; }
-.side .step.done i { background: #2a9d68; border-color: #2a9d68; color: #fff; }
-.side .step.now { background: rgba(255, 255, 255, .07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .13); color: #fff; padding: 12px 12px 13px; }
-.side .step.now i { background: #4a6cf0; border-color: #4a6cf0; color: #fff; }
-.side .step p { color: #b3bdd4; }
-.side .btn.primary { background: #4a6cf0; border-color: #4a6cf0; }
-.side .btn.primary:hover:not(:disabled) { background: #5b7dff; border-color: #5b7dff; }
+.side .step.done i { background: #2fae74; border-color: #2fae74; color: #fff; }
+.side .step.now { background: rgba(255, 255, 255, .055); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .09); color: #fff; padding: 12px 12px 14px 14px; margin: 4px 0; }
+.side .step.now::after { top: 38px; bottom: 14px; }
+.side .step.now i { background: #5273f2; border-color: #5273f2; color: #fff; box-shadow: 0 0 0 4px rgba(82, 115, 242, .22); }
+.side .step p { color: #aab5cd; line-height: 1.5; }
+.side .step .btn { width: 100%; min-height: 36px; margin-top: 6px; white-space: normal; }
+.side .step .link { justify-self: center; font-size: 13px; margin-top: 2px; }
+.side .btn.primary { background: #5273f2; border-color: #5273f2; box-shadow: 0 4px 14px rgba(82, 115, 242, .35); }
+.side .btn.primary:hover:not(:disabled) { background: #6384ff; border-color: #6384ff; }
+.side .btn.primary:disabled { box-shadow: none; }
 .side .link { color: #a9bcff; text-decoration-color: rgba(169, 188, 255, .4); }
-.side .link.muted { color: #9aa5bf; text-decoration-color: rgba(255, 255, 255, .22); }
+.side .link.muted { color: #8f9bb8; text-decoration-color: rgba(255, 255, 255, .2); }
 .side .link:hover { color: #fff; text-decoration-color: #fff; }
-.side .demo-foot { color: #8d98b3; padding: 12px 12px 0; }
-.side input { background: rgba(255, 255, 255, .07); border-color: rgba(255, 255, 255, .2); color: #fff; }
-.side input::placeholder { color: #8d98b3; }
+.side .demo-foot { color: #8490ad; padding: 14px 6px 0 14px; gap: 9px; }
+.side input { background: rgba(255, 255, 255, .07); border-color: rgba(255, 255, 255, .18); color: #fff; }
+.side input::placeholder { color: #8490ad; }
 .side .progress { background: rgba(255, 255, 255, .12); }
 .side .progress::after { background: #8ea6ff; }
-.side .fine { color: #7f8aa6; padding: 0 12px; }
+.side .fine { color: #8490ad; margin: auto 0 0; padding: 12px 14px; border-radius: 10px; background: rgba(255, 255, 255, .045); }
+.side .fine:empty { display: none; }
 .side :focus-visible { outline-color: #a9bcff; }
 .main { padding: 28px 44px 80px; max-width: 920px; width: 100%; }
 .head { display: flex; align-items: center; gap: 16px; min-height: 40px; }
@@ -137,9 +186,6 @@ input::placeholder { color: var(--ink-3); }
 .tag.bad { color: var(--bad); }
 .drafts { border-top: 1px solid var(--line); padding: 6px 20px 18px 39px; }
 .d { padding-top: 14px; }
-.d-top { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
-.d-top b { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-.d-top .push { margin-left: auto; display: flex; gap: 14px; align-items: baseline; }
 .check { font-size: 13.5px; color: var(--warn); background: var(--warn-wash); border: 1px solid var(--warn-line); border-radius: var(--r); padding: 7px 11px; margin-bottom: 8px; }
 .copy { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: 4px 14px 12px; }
 .f { padding-top: 8px; }
@@ -180,7 +226,7 @@ td.a.ok { color: var(--ok); } td.a.warn { color: var(--warn); } td.a.quiet { col
 <body>
 <div class="shell">
 <aside class="side">
-  <div class="brand"><b id="biz">Approval desk</b><span>Approval desk</span></div>
+  <div class="brand" data-mark=""><b id="biz">Approval desk</b><span>Approval desk</span></div>
   <nav class="tabs" role="tablist" aria-label="Views" id="tabs"></nav>
   <section id="demo" class="demo" aria-label="Demo steps" hidden></section>
   <p class="fine" id="foot"></p>
@@ -200,7 +246,8 @@ td.a.ok { color: var(--ok); } td.a.warn { color: var(--warn); } td.a.quiet { col
 const TOKEN = "__TOKEN__", HOSTED = "__MODE__" === "hosted", KEY = "stockbot-demo-v1";
 let DEMO = { real_ready: false, real_runs_left: 0, business: "" }, lastConsole = "", lastFailed = false, running = "", engine = "offline", codeValue = "", skipApprove = false, showOutput = false;
 let S = null, tab = "queue", decidedView = false, runId = null, showHandled = false, busy = false;
-const openItems = new Set();
+const openItems = new Set(), chanSel = {};
+let editing = null, editValues = {}, editError = "", lastEdited = null;
 const CHECKS = { feed_text_suspicious: "The feed text for this car looked like an instruction to the bot. It was ignored. Read this draft before approving.",
                  unverified_wording: "The checks could not verify some of this wording. Read it before approving." };
 const STATUS = { pending: "Waiting", approved: "Approved", published: "Published", withdrawn: "Withdrawn", rejected: "Rejected" };
@@ -256,6 +303,10 @@ async function send(path, body) {
   } catch (e) { toast("The desk is not answering.", true); }
   busy = false; await load(true);
 }
+function mark(name) {
+  const w = String(name || "").split(/\s+/).filter(Boolean);
+  document.querySelector(".brand").dataset.mark = ((w[0] || "A")[0] + (w[1] ? w[1][0] : "")).toUpperCase();
+}
 function clearChrome() {
   document.getElementById("tabs").replaceChildren();
   document.getElementById("banner").hidden = true; document.getElementById("publish").hidden = true;
@@ -268,7 +319,7 @@ function showProblem(message) {
 }
 function showStart() {
   clearChrome(); renderGuide();
-  document.getElementById("biz").textContent = DEMO.business || "Approval desk";
+  document.getElementById("biz").textContent = DEMO.business || "Approval desk"; mark(DEMO.business || "Approval desk");
   document.getElementById("title").textContent = "To approve";
   const box = add(el("div", "empty"), el("h3", "", "Nothing to approve yet"),
     el("p", "", HOSTED ? "Run Day 1. The bot reads the stock feed, writes the ads and emails, and lists them here for a person to approve." : "Run the bot once from the command line, then refresh."));
@@ -319,10 +370,11 @@ function renderGuide() {
   }
   if (lastConsole) foot.appendChild(button(showOutput || lastFailed ? "Hide run output" : "Show run output", "link muted", () => { showOutput = !(showOutput || lastFailed); lastFailed = false; renderGuide(); }));
   if (S || lastConsole) { const again = button("Start over", "link muted", startOver); again.disabled = Boolean(running) || busy; foot.appendChild(again); }
-  box.replaceChildren(el("div", "cap", "Demo"), list, foot);
+  const n = done.filter(Boolean).length;
+  box.replaceChildren(add(el("div", "cap"), el("span", "", "Demo"), el("span", "", n + " of 4 done")), add(el("div", "meter"), el("i", "q" + n)), list, foot);
 }
 function startOver() {
-  localStorage.removeItem(KEY); S = null; lastConsole = ""; lastFailed = false; showOutput = false; skipApprove = false; tab = "queue"; decidedView = false; openItems.clear(); load(true);
+  stopEditing(); localStorage.removeItem(KEY); S = null; lastConsole = ""; lastFailed = false; showOutput = false; skipApprove = false; tab = "queue"; decidedView = false; openItems.clear(); load(true);
 }
 async function runDay(day) {
   if (busy || running) return;
@@ -349,7 +401,7 @@ function render() {
   renderGuide();
   const c = S.counts;
   document.title = "Approval desk · " + S.business;
-  document.getElementById("biz").textContent = S.business;
+  document.getElementById("biz").textContent = S.business; mark(S.business);
   document.getElementById("refresh").hidden = HOSTED;
   const publish = document.getElementById("publish");
   publish.hidden = !c.approved; publish.textContent = "Publish " + c.approved + " approved";
@@ -367,54 +419,95 @@ function render() {
   document.getElementById("view").replaceChildren(({ queue: viewQueue, handoffs: viewHandoffs, decisions: viewDecisions })[tab]());
   document.getElementById("foot").textContent = "Nothing is sent from here. Approved items go to the outbox file.";
 }
+function stopEditing() { editing = null; editValues = {}; editError = ""; }
+async function saveEdit(q) {
+  if (busy || running) return; busy = true;
+  const fields = {};
+  q.fields.forEach(f => { fields[f.name] = editValues[f.name] !== undefined ? editValues[f.name] : f.text; });
+  try {
+    const data = await api("/api/edit", { id: q.id, fields });
+    if (data.ok) { stopEditing(); lastEdited = data.id; toast(data.message); } else editError = data.message || "Not saved.";
+  } catch (e) { editError = "The desk is not answering."; }
+  busy = false; await load(true);
+}
 function draft(q) {
-  const box = el("div", "d"), top = el("div", "d-top"), side = el("span", "push");
-  top.appendChild(el("b", "", q.kind === "ad" ? q.label : q.kind === "email" ? "Email to " + (q.name ? q.name + ", " : "") + q.recipient : "Take-down"));
-  if (q.status === "pending") {
-    add(side, button(q.flags.length ? "Approve anyway" : "Approve", "link", () => send("/api/decide", { ids: [q.id], decision: "approve", include_flagged: true })),
-        button("Reject", "link bad", () => {
-          const row = el("div", "reject"), note = el("input", "", null, { type: "text", "aria-label": "Reason for rejecting (optional)", placeholder: "Reason (optional)", maxlength: "200" });
-          const go = () => send("/api/decide", { ids: [q.id], decision: "reject", note: note.value });
-          note.addEventListener("keydown", e => { if (e.key === "Enter") go(); if (e.key === "Escape") render(); });
-          add(row, note, button("Reject draft", "btn small", go), button("Cancel", "link muted", render));
-          box.appendChild(row); note.focus();
-        }));
-  } else {
-    side.appendChild(el("span", "tag" + (q.status === "rejected" ? " bad" : q.status === "withdrawn" ? " warn" : " ok"), STATUS[q.status] + (q.by ? " by " + q.by : "")));
-  }
-  box.appendChild(add(top, side));
+  const box = el("div", "d"), isEdit = editing === q.id, copy = el("div", "copy" + (isEdit ? " editing" : ""));
   q.flags.forEach(f => box.appendChild(el("div", "check", CHECKS[f] || "Check before approving: " + words(f) + ".")));
-  const copy = el("div", "copy");
+  if (q.kind === "email") copy.appendChild(el("div", "to", "To " + (q.name ? q.name + ", " : "") + q.recipient));
   q.fields.forEach(f => {
-    const lab = el("label"); lab.appendChild(el("span", "", cap(words(f.name))));
-    if (f.limit) lab.appendChild(el("span", f.text.length > f.limit * 0.9 ? "near" : "", f.text.length + " of " + f.limit + " characters"));
-    copy.appendChild(add(el("div", "f"), lab, el("pre", "", f.text)));
+    const label = cap(words(f.name)), lab = el("label"), now = isEdit && editValues[f.name] !== undefined ? editValues[f.name] : f.text;
+    const count = el("span"), tally = n => { count.textContent = f.limit ? n + " of " + f.limit + " characters" : ""; count.className = f.limit && n > f.limit ? "over" : f.limit && n > f.limit * 0.9 ? "near" : ""; };
+    tally(now.length); add(lab, el("span", "", label), count);
+    const row = add(el("div", "f"), lab);
+    if (isEdit) {
+      const big = f.text.includes("\n") || f.text.length > 120;
+      const input = big ? el("textarea", "", null, { rows: String(Math.min(16, Math.max(4, now.split("\n").length + 2))), "aria-label": label })
+                        : el("input", "", null, { type: "text", "aria-label": label });
+      input.value = now;
+      input.addEventListener("input", () => { editValues[f.name] = input.value; tally(input.value.length); });
+      row.appendChild(input);
+    } else row.appendChild(el("pre", "", f.text));
+    copy.appendChild(row);
   });
   box.appendChild(copy);
   if (q.note) box.appendChild(el("div", "note", "Note: " + q.note));
+  const acts = el("div", "acts");
+  if (isEdit) {
+    add(acts, button("Save changes", "btn primary small", () => saveEdit(q)), button("Cancel", "btn small", () => { stopEditing(); render(); }),
+        el("span", "hint", "Saved text is checked against the business rules. Prices and the dealer line stay as they are."));
+  } else if (q.status === "pending") {
+    add(acts, button(q.flags.length ? "Approve anyway" : "Approve", "btn primary small", () => send("/api/decide", { ids: [q.id], decision: "approve", include_flagged: true })),
+        button("Edit", "btn small", () => { stopEditing(); editing = q.id; render(); }), el("span", "push"),
+        button("Reject", "link bad", () => {
+          const note = el("input", "", null, { type: "text", "aria-label": "Reason for rejecting (optional)", placeholder: "Reason (optional)", maxlength: "200" });
+          const go = () => send("/api/decide", { ids: [q.id], decision: "reject", note: note.value });
+          note.addEventListener("keydown", e => { if (e.key === "Enter") go(); if (e.key === "Escape") render(); });
+          acts.replaceChildren(note, button("Reject draft", "btn small", go), button("Cancel", "link muted", render));
+          note.focus();
+        }));
+  } else acts.appendChild(el("span", "tag" + (q.status === "rejected" ? " bad" : q.status === "withdrawn" ? " warn" : " ok"), STATUS[q.status] + (q.by ? " by " + q.by : "")));
+  box.appendChild(acts);
+  if (isEdit && editError) box.appendChild(el("div", "err", editError, { role: "alert" }));
   return box;
 }
 function item(list) {
-  list.sort((a, b) => a.id - b.id);
+  const order = {};  // channels keep the order they were first drafted in, also after an edit
+  S.queue.forEach(q => { if (q.channel && !(order[q.channel] <= q.id)) order[q.channel] = q.id; });
+  list.sort((a, b) => ((order[a.channel] || 0) - (order[b.channel] || 0)) || a.id - b.id);
   const first = list[0], key = (first.kind === "email" ? "e" + first.id : "c" + (first.items[0] ? first.items[0].id : "") + ":" + first.run) + (decidedView ? "h" : "");
-  const open = openItems.has(key), flagged = list.some(q => q.flags.length), pending = list.filter(q => q.status === "pending");
-  const box = el("article", "item" + (open ? " open" : "")), head = el("div", "item-head");
+  const open = openItems.has(key) || list.some(q => q.id === editing), flagged = list.some(q => q.flags.length), pending = list.filter(q => q.status === "pending");
+  const box = el("article", "item" + (open ? " open" : "") + (pending.length && flagged ? " warn" : "")), head = el("div", "item-head");
   const title = first.kind === "email" ? "Email to " + (first.name || first.recipient) : first.items[0] ? (first.items[0].title || first.items[0].id) : "Item";
   const line = first.kind === "email" ? "About " + first.items.map(i => i.title || i.id).join(" and ") : cap(first.reason);
+  const [badge, tone] = first.kind === "email" ? ["Email", "mail"] : /^price dropped/i.test(first.reason) ? ["Price drop", "drop"] : /^new/i.test(first.reason) ? ["New", "new"] : ["Update", "new"];
   const toggle = el("button", "toggle", null, { type: "button", "aria-expanded": String(open) });
   toggle.appendChild(add(el("div"), el("b", "", title), el("span", "", line)));
-  toggle.addEventListener("click", () => { open ? openItems.delete(key) : openItems.add(key); render(); });
-  head.appendChild(toggle);
+  toggle.addEventListener("click", () => { if (open) { openItems.delete(key); if (list.some(q => q.id === editing)) stopEditing(); } else openItems.add(key); render(); });
+  add(head, toggle, el("span", "pill " + tone, badge));
   if (pending.length && flagged) head.appendChild(el("span", "tag warn", "Read first"));
-  else if (pending.length) {
-    if (first.kind !== "email") head.appendChild(el("span", "tag", plural(pending.length, "draft")));
-    head.appendChild(button("Approve", "btn small", () => send("/api/decide", { ids: pending.map(q => q.id), decision: "approve" })));
-  } else {
+  else if (pending.length) head.appendChild(button(pending.length > 1 ? "Approve " + pending.length : "Approve", "btn small", () => send("/api/decide", { ids: pending.map(q => q.id), decision: "approve" })));
+  else {
     const kinds = [...new Set(list.map(q => q.status))];
     head.appendChild(el("span", "tag" + (kinds[0] === "rejected" ? " bad" : kinds[0] === "withdrawn" ? " warn" : " ok"), kinds.length === 1 ? STATUS[kinds[0]] : "Mixed"));
   }
   box.appendChild(head);
-  if (open) { const body = el("div", "drafts"); list.forEach(q => body.appendChild(draft(q))); box.appendChild(body); }
+  if (open) {
+    const body = el("div", "drafts");
+    let shown = list;
+    if (list.length > 1) {
+      const pick = list.find(q => q.id === editing) || list.find(q => q.id === lastEdited) || list.find(q => q.id === chanSel[key]) || list.find(q => q.channel === chanSel[key + "c"]) || list[0];
+      const strip = el("div", "chans", null, { role: "tablist", "aria-label": "Channels" });
+      list.forEach(q => {
+        const b = el("button", "chan", null, { type: "button", role: "tab", "aria-selected": String(q === pick) });
+        add(b, el("i", "dot " + q.status), document.createTextNode(q.label || q.channel || "Draft"));
+        b.addEventListener("click", () => { lastEdited = null; chanSel[key] = q.id; chanSel[key + "c"] = q.channel; if (editing !== q.id) stopEditing(); render(); });
+        strip.appendChild(b);
+      });
+      body.appendChild(strip); shown = [pick];
+    }
+    shown.forEach(q => body.appendChild(draft(q)));
+    box.appendChild(body);
+  }
   return box;
 }
 function viewQueue() {
@@ -424,7 +517,9 @@ function viewQueue() {
   if (decidedView) {
     add(lead, el("p", "", "Everything already decided: approved, published, rejected or withdrawn."), button("Back to what is waiting", "link", () => { decidedView = false; render(); }));
   } else if (shown.length) {
-    lead.appendChild(el("p", "", plural(shown.length, "draft") + " waiting. Open a row to read the copy." + (held ? " " + plural(held, "draft needs", "drafts need") + " a read before approving." : "")));
+    lead.className = "lead hero";
+    lead.appendChild(add(el("div"), el("b", "", plural(shown.length, "draft") + " waiting for you"),
+      el("span", "", "Open a row to read or edit the copy." + (held ? " " + plural(held, "draft needs", "drafts need") + " a read before approving." : ""))));
     if (clean.length > 1) lead.appendChild(button("Approve the " + clean.length + (held ? " others" : ""), "btn primary", () => send("/api/decide", { ids: clean, decision: "approve" })));
   }
   root.appendChild(lead);

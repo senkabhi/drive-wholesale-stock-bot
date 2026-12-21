@@ -142,3 +142,26 @@ def test_before_the_first_run_the_desk_says_so(bot):
     finally:
         d.server.shutdown()
         d.server.server_close()
+
+
+def test_edit_replaces_a_pending_draft_and_keeps_the_rules(desk):
+    ad = next(q for q in desk.state()["queue"] if q["kind"] == "ad" and q["status"] == "pending" and not q["flags"])
+    text = {f["name"]: f["text"] for f in ad["fields"]}
+    long_field = max(text, key=lambda k: len(text[k]))
+    ok = desk.post("edit", {"id": ad["id"], "fields": {long_field: "Call in and see it. " + text[long_field]}})
+    assert ok["ok"], ok
+    queue = {q["id"]: q for q in desk.state()["queue"]}
+    assert queue[ad["id"]]["status"] == "withdrawn" and queue[ok["id"]]["status"] == "pending"
+    assert "edited by Shane" in queue[ok["id"]]["reason"] and queue[ok["id"]]["by"] == ""  # an edit is not an approval
+    new = {f["name"]: f["text"] for f in queue[ok["id"]]["fields"]}
+    assert new[long_field].startswith("Call in and see it.")
+
+    footer = desk.state()["footer"]
+    for bad in (text[long_field].replace(footer, ""),            # the dealer line is not optional
+                text[long_field] + " Now only $9,990.",          # a price comes from the feed
+                "x" * 5000,                                       # channel limit
+                text[long_field] + " Never been in an accident, guaranteed."):
+        refused = desk.post("edit", {"id": ok["id"], "fields": {long_field: bad}})
+        assert not refused["ok"] and "Not saved" in refused["message"], bad[:40]
+    assert {q["id"]: q for q in desk.state()["queue"]}[ok["id"]]["status"] == "pending"
+    assert not desk.post("edit", {"id": ad["id"], "fields": {long_field: "anything"}})["ok"]  # the withdrawn original stays as it was

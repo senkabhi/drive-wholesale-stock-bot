@@ -18,7 +18,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
-uv run pytest               # 425 tests, no key or network needed
+uv run pytest               # 426 tests, no key or network needed
 scripts/three_runs.sh       # the three hand-back runs, results in runs/
 ```
 
@@ -227,10 +227,10 @@ uv run bot ui --by Shane --open
 
 ![Approval desk](docs/approval-desk.jpg)
 
-- **Queue:** every draft grouped by car, with its one-line reason, character counts against each channel limit, and any flag. Approve or reject one draft, one car, or everything without a flag. A flagged draft is only ever approved one at a time.
-- **Hand-offs:** what is waiting for Shane, with the buyer's message and the one-line summary.
-- **Decisions:** every decision of every run with its reason, and tokens and cost per role.
-- **Outbox:** what was approved and published.
+- **To approve:** one row per car or email with its one-line reason. Open a row to read the copy per channel, with character counts against each limit. Approve or reject one draft, one car, or everything without a flag. A flagged draft is only ever approved one at a time.
+- **Edit:** a person can rewrite a waiting draft. The stored draft is never changed: it is withdrawn and the edited text becomes a new waiting draft, after the same rule checks (channel limits, the dealer line, the unsubscribe line, wording the rules do not allow). A price that the draft did not already carry is refused, because prices come from the feed. An edit is not an approval.
+- **For Shane:** hand-offs and flags, with the buyer's message and the one-line summary.
+- **Decisions:** every decision of every run with its reason, and the cost per role.
 
 It calls the same functions as `bot approve`, `bot reject`, `bot resolve` and `bot publish`, so the approval gate is the same one, and the database triggers still refuse anything else. It cannot start a run and it sends nothing anywhere.
 
