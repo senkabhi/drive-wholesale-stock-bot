@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS replies_seen(hash TEXT PRIMARY KEY, run_id INTEGER);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS outbox_log(queue_id INTEGER PRIMARY KEY, written_at TEXT);
 CREATE TABLE IF NOT EXISTS item_conditions(item_id TEXT NOT NULL, stamp TEXT NOT NULL, said TEXT NOT NULL, PRIMARY KEY(item_id, stamp));
+CREATE TABLE IF NOT EXISTS condition_flags(handoff_id INTEGER PRIMARY KEY);
 -- Emails a person should still get: withdrawn before sending, left out of a full email, or failed the checks.
 CREATE TABLE IF NOT EXISTS email_owed(email TEXT NOT NULL, item_id TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(email, item_id));
@@ -167,6 +168,7 @@ def _flat(sql: str) -> str:
 GUARD_SQL = {m.group(1): _flat(m.group(0)) for m in re.finditer(r"CREATE TRIGGER IF NOT EXISTS (\w+).*?\bEND;", SCHEMA, re.DOTALL)}
 CORE = {"runs", "items", "ads", "queue", "contacts", "suppression", "watchers", "handoffs"}
 SCHEMA_ID = hashlib.sha256(SCHEMA.encode()).hexdigest()[:16]
+LATER_TABLES = {m.group(1): m.group(0) for m in re.finditer(r"CREATE TABLE IF NOT EXISTS (item_conditions|condition_flags)\([^;]*;", SCHEMA)}
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -197,6 +199,12 @@ def connect(path: Path) -> sqlite3.Connection:
         con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema', ?)", (SCHEMA_ID,))
     # Columns added after the first build are checked on every open: a file can carry the current schema id and still lack one.
     columns = {t: {r["name"] for r in con.execute(f"PRAGMA table_info({t})")} for t in ("handoffs", "items")}
+    for table, sql in LATER_TABLES.items():  # the same for tables added later, which hold nothing that cannot be found again
+        if table not in tables:
+            con.execute(sql)
+    if "item_conditions" not in tables and "condition" in columns["items"]:  # a file from before the history: what it knew is carried over
+        con.execute("INSERT OR IGNORE INTO item_conditions(item_id, stamp, said) SELECT item_id, condition_of, condition FROM items "
+                    "WHERE condition NOT IN ('', '?') AND condition_of <> ''")
     if "message_from" not in columns["handoffs"]:
         con.execute("ALTER TABLE handoffs ADD COLUMN message_from TEXT")  # the watcher address behind a reply, when known
     if "retry" not in columns["items"]:

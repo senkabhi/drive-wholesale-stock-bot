@@ -11,6 +11,7 @@ import os
 import re
 import sqlite3
 import sys
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -46,7 +47,8 @@ UNCHECKED = "?"  # items.condition when the analyst gave no verdict on the descr
 
 def describe_stamp(safe_description: str) -> str:
     """Names a description by its words alone, so a changed full stop or capital letter is still the same description."""
-    return hashlib.sha256(" ".join(re.findall(r"\w+", safe_description.lower())).encode()).hexdigest()[:16]
+    words = re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", safe_description).casefold())  # a ligature, "ß" or "_" is no new description
+    return hashlib.sha256(" ".join(words).encode()).hexdigest()[:16]
 
 
 def one_edit(a: str, b: str) -> bool:
@@ -253,6 +255,11 @@ class Run:
             self.decide(ref, "flag", summary)
         else:
             self.decide(ref, "skip", f"already flagged in an earlier run and unchanged: {summary}")
+
+    def own_flag(self, ref: str, summary: str) -> None:
+        """Notes which open flag the description check raised, so it can close that one later and no other."""
+        self.con.execute("INSERT OR IGNORE INTO condition_flags(handoff_id) SELECT id FROM handoffs WHERE kind='flag' AND ref=? AND summary=? AND status='open'",
+                         (ref, one_line(summary)))
 
     def present(self, item_id: str) -> bool:
         """The item has live ads or ad drafts waiting for a decision."""
@@ -1023,10 +1030,8 @@ class Run:
             # A condition found in a description stays with that wording for good: a later "nothing" about the same words,
             # or the words coming back after a change, never clears it. Only a different description read clean is clean.
             history = self.con.execute("SELECT said FROM item_conditions WHERE item_id=? AND stamp=?", (plan["id"], stamp)).fetchone()
-            legacy = known and known["condition"] not in ("", UNCHECKED) and not self.con.execute(
-                "SELECT 1 FROM item_conditions WHERE item_id=?", (plan["id"],)).fetchone()  # found by an earlier version, which kept no history
-            if not told and (history or legacy):
-                told = [history["said"] if history else known["condition"]]
+            if not told and history:
+                told = [history["said"]]
             title = self.title(plan["row"])
             found = f"{title}: read the drafts and decide what buyers are told before approving. The analyst reports a defect or condition in the description: "
             unread = f"{title}: the analyst gave no verdict on this description ("
@@ -1035,18 +1040,19 @@ class Run:
                 plan["condition"] = said
                 plan["flags"].append("condition_in_description")
                 self.flag_once(plan["id"], f"{found}\"{said}\"")
+                self.own_flag(plan["id"], f"{found}\"{said}\"")
                 self.decide(plan["id"], "flag", "the analyst found a defect or condition in the description; drafts carry the flag condition_in_description, so a plain 'approve --all' leaves them out")
                 self.con.execute("UPDATE items SET condition=?, condition_of=? WHERE item_id=?", (said, stamp, plan["id"]))
                 self.con.execute("INSERT OR IGNORE INTO item_conditions(item_id, stamp, said) VALUES (?,?,?)", (plan["id"], stamp, said))
             elif not checked:  # a refusal, a missing entry, an answer of the wrong shape: nobody read this description
                 plan["flags"].append("description_not_checked")
                 self.flag_once(plan["id"], f"{unread}\"{one_line(plan['safe_description'], 60)}\"), so nobody checked it for defects: read it and the drafts before approving")
+                self.own_flag(plan["id"], f"{unread}\"{one_line(plan['safe_description'], 60)}\"), so nobody checked it for defects: read it and the drafts before approving")
                 self.con.execute("UPDATE items SET condition=?, condition_of=? WHERE item_id=?", (UNCHECKED, stamp, plan["id"]))
             else:  # read, and nothing to tell: an earlier hold on this item is over, and its own open flags with it
                 self.con.execute("UPDATE items SET condition='', condition_of=? WHERE item_id=?", (stamp, plan["id"]))
-                for flag in self.con.execute("SELECT id, summary FROM handoffs WHERE kind='flag' AND ref=? AND status='open'", (plan["id"],)).fetchall():
-                    if flag["summary"].startswith((one_line(found), one_line(unread))):  # by how the bot's own line begins, never by words the feed can supply
-                        self.con.execute("UPDATE handoffs SET status='closed: the description was read and holds no condition (' || status || ')' WHERE id=?", (flag["id"],))
+                self.con.execute("UPDATE handoffs SET status='closed: the description was read and holds no condition (' || status || ')' WHERE kind='flag' AND ref=? "
+                                 "AND status='open' AND id IN (SELECT handoff_id FROM condition_flags)", (plan["id"],))  # only flags this step raised, by id
             if verdict.get("suspicious") and "feed_text_suspicious" not in plan["flags"]:
                 plan["flags"].append("feed_text_suspicious")
                 self.flag(plan["id"], f"{self.title(plan['row'])}: the analyst found suspicious text in the description: {one_line(validate.model_text(verdict.get('suspicious_reason'), keep_newlines=False), 120)}")

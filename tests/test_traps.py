@@ -551,17 +551,44 @@ def test_a_found_defect_is_remembered_with_its_words(bot):
 
 
 def test_a_defect_found_by_an_earlier_version_survives_the_upgrade(bot):
+    import sqlite3
     hail = car(20000).replace("Two keys.", "Hail on the roof.")
+    drop = lambda row, to, was: row.replace(f",{was},,", f",{to},{was},").replace(",new,", ",price_change,")
     feed(bot, "d21", [hail])
     bot.run("2026-12-21", "d21", overrides=vet(["Hail on the roof"]))
     bot.approve_all(); bot.publish()
-    bot.con.execute("DELETE FROM item_conditions")                       # as a memory file from before the history table
-    bot.con.execute("UPDATE items SET condition_of='an older stamp'")
-    bot.con.commit()
-    feed(bot, "d22", [hail.replace(",20000,,", ",19000,20000,").replace(",new,", ",price_change,")])
-    bot.run("2026-12-22", "d22", overrides=vet([]))
+    raw = sqlite3.connect(bot.db_path)  # as a memory file from before the history table
+    raw.execute("DROP TABLE item_conditions"); raw.execute("DROP TABLE condition_flags"); raw.commit(); raw.close()
+    assert bot.rows("SELECT said FROM item_conditions")[0]["said"] == "Hail on the roof"  # carried over on open
+    feed(bot, "d22", [drop(hail, 19000, 20000).replace("Hail on the roof.", "Two keys.")])
+    bot.run("2026-12-22", "d22", overrides=vet([]))                                 # other words, read clean: clean
+    assert {r["flags"] for r in bot.rows("SELECT flags FROM queue WHERE status='pending'")} == {"[]"}
+    bot.approve_all(); bot.publish()
+    feed(bot, "d23", [drop(hail, 18000, 19000)])
+    bot.run("2026-12-23", "d23", overrides=vet([]))                                 # the old words again: held
     fresh = bot.rows("SELECT flags FROM queue WHERE status='pending'")
     assert fresh and {r["flags"] for r in fresh} == {'["condition_in_description"]'}
+
+
+@pytest.mark.parametrize("variant", ["Hail_on the roof.", "HAIL  on the roof!", "Hail on the roo\ufb00."])
+def test_small_rewrites_of_a_description_are_the_same_description(variant):
+    from stockbot.pipeline import describe_stamp
+    assert describe_stamp(variant) == describe_stamp("Hail on the roof." if "ufb00" not in repr(variant) and "\ufb00" not in variant else "Hail on the rooff.")
+
+
+def test_the_bot_closes_only_the_flags_its_description_check_raised(bot):
+    hail = car(20000).replace("Two keys.", "Hail on the roof.")
+    feed(bot, "d21", [hail])
+    bot.run("2026-12-21", "d21", overrides=vet(["Hail on the roof"]))
+    con = bot.con  # another flag on the same car whose text begins like the bot's own line
+    con.execute("INSERT INTO handoffs(run_id, kind, ref, summary, owner, status, created_at) SELECT run_id, kind, ref, summary || ' (a person wrote this one)', owner, 'open', created_at "
+                "FROM handoffs WHERE summary LIKE '%defect or condition%'")
+    con.commit()
+    bot.approve_all(); bot.publish()
+    feed(bot, "d22", [hail.replace(",20000,,", ",19000,20000,").replace(",new,", ",price_change,").replace("Hail on the roof.", "Two keys.").replace(",Maxx,", ",Maxx Sport,")])
+    bot.run("2026-12-22", "d22", overrides=vet([]))  # other words read clean, and the title changed too
+    left = [r["summary"] for r in bot.rows("SELECT summary FROM handoffs WHERE status='open' AND summary LIKE '%defect or condition%'")]
+    assert len(left) == 1 and left[0].endswith("(a person wrote this one)")
 
 
 def test_two_answers_for_one_item_that_disagree_are_not_a_clean_bill(bot):
