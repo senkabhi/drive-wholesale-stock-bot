@@ -54,9 +54,7 @@ class FakeLLM:
                 else:
                     text = " ".join([title, *map(str, item.get("details", {}).values()), *item.get("facts", [])]).lower()
                     ok = all(word in title or word in text for word in wants.split() if word not in ("with", "for", "a", "the", "and"))
-                said = re.search(r"\b(?:under|below|max|up to)\s*\$\s*(\d[\d,]*)\s*(k\b)?", wants)
                 results.append({"watch_id": w["watch_id"], "item_id": item["item_id"], "match": ok,
-                                "price_limit": int(said.group(1).replace(",", "")) * (1000 if said.group(2) else 1) if said else 0,
                                 "reason": "fits the requested type" if ok else "different type of vehicle"})
         return {"results": results}
 

@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS replies_seen(hash TEXT PRIMARY KEY, run_id INTEGER);
 -- Which published items have been written to the outbox file. The file can be moved or rotated; this cannot.
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS outbox_log(queue_id INTEGER PRIMARY KEY, written_at TEXT);
+CREATE TABLE IF NOT EXISTS item_conditions(item_id TEXT NOT NULL, stamp TEXT NOT NULL, said TEXT NOT NULL, PRIMARY KEY(item_id, stamp));
 -- Emails a person should still get: withdrawn before sending, left out of a full email, or failed the checks.
 CREATE TABLE IF NOT EXISTS email_owed(email TEXT NOT NULL, item_id TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(email, item_id));

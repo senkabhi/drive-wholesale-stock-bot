@@ -44,27 +44,9 @@ NO_COUNT = 10 ** 9  # stands for the photo count where the feed has none: always
 UNCHECKED = "?"  # items.condition when the analyst gave no verdict on the description
 
 
-NOT_A_CEILING = re.compile(  # a floor, a negation, or money that is not the price of the item: the max_price column decides alone
-    r"\b(?:not|no|never|nothing|without|min|minimum|least|over|above|more|up|upwards|starting|from|plus|week|weekly|wk|pw|fortnight|month|monthly|mth|pm|"
-    r"deposit|down|repayments?|payments?|instal?ments?|trade|quoted?)\b|n['\u2019]t\b|\+", re.IGNORECASE)
-
-
-def limit_in_text(limit, wants: str) -> bool:
-    """A price limit the analyst read out of the wants text counts only when all three hold: the text holds exactly one
-    money figure ("$15,000", "$15k", "19 grand"), the answer is that figure, and nothing in the text speaks of a floor,
-    a negation or other money (a deposit, a repayment, a trade-in). Otherwise the max_price column decides alone: a
-    limit that is too low would drop a customer without a trace, one that is missed only leaves the column in charge."""
-    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
-        return False
-    money_figures = [int(m.group(2).replace(",", "")) * (1000 if m.group(3) else 1)
-                     for m in re.finditer(r"(\$\s*)?(?<![\d,.])(\d{1,3}(?:,\d{3})+|\d{1,9})(?![\d,.]*\d)\s*(k\b|grand\b|thousand\b)?(?!\s*(?:km|kms|kilomet|on the clock))", wants, re.IGNORECASE)
-                     if m.group(1) or m.group(3)]  # a bare number is a year, a model or a seat count, never a price
-    return money_figures == [limit] and not NOT_A_CEILING.search(re.sub(r"\bup to\b", "", wants, flags=re.IGNORECASE))
-
-
 def describe_stamp(safe_description: str) -> str:
     """Names a description by its words alone, so a changed full stop or capital letter is still the same description."""
-    return hashlib.sha256(" ".join(re.findall(r"[a-z0-9]+", safe_description.lower())).encode()).hexdigest()[:16]
+    return hashlib.sha256(" ".join(re.findall(r"\w+", safe_description.lower())).encode()).hexdigest()[:16]
 
 
 def one_edit(a: str, b: str) -> bool:
@@ -266,7 +248,7 @@ class Run:
     def flag_once(self, ref: str, summary: str) -> None:
         """A flag for something that stays true run after run: raised one time, not again after a person has closed it."""
         summary = one_line(summary)
-        if not self.con.execute("SELECT 1 FROM handoffs WHERE kind='flag' AND ref=? AND summary=?", (ref, summary)).fetchone():
+        if not self.con.execute("SELECT 1 FROM handoffs WHERE kind='flag' AND ref=? AND summary=? AND status NOT LIKE 'closed: the description was read%'", (ref, summary)).fetchone():
             self.flag(ref, summary)
             self.decide(ref, "flag", summary)
         else:
@@ -999,10 +981,9 @@ class Run:
         for r in answers:
             if isinstance(r, dict) and isinstance(r.get("id"), str):
                 first = by_id.get(r["id"])
-                if first and (isinstance(first.get("conditions"), list) or isinstance(r.get("conditions"), list)):
-                    r = {**r, "conditions": validate.as_list(first.get("conditions")) + validate.as_list(r.get("conditions")),
-                         "suspicious": bool(first.get("suspicious") or r.get("suspicious"))}
-                by_id[r["id"]] = r
+                seen = (first["_conditions"] if first else []) + [r.get("conditions")]
+                by_id[r["id"]] = {**r, "_conditions": seen, "suspicious": bool((first or {}).get("suspicious") or r.get("suspicious")),
+                                  "suspicious_reason": r.get("suspicious_reason") or (first or {}).get("suspicious_reason")}
         fact_banned = {w.lower() for w in self.pack["feed"].get("fact_banned_words", [])}
         for plan in todo:
             verdict = by_id.get(plan["id"], {})
@@ -1030,29 +1011,42 @@ class Run:
                 self.decide(plan["id"], "drop fact", f"description text not used in the copy: {one_line('; '.join(quiet), 160)}")
             # A defect or a condition a buyer must be told about is the analyst's reading of the description, not a word list:
             # whenever one is reported, a person reads the drafts before anything is approved.
-            told = [t for t in (one_line(validate.model_text(c, keep_newlines=False), 100) for c in validate.as_list(verdict.get("conditions"))[:6]) if t]
-            checked = isinstance(verdict.get("conditions"), list)
+            # Every answer given for this item counts. One of the wrong shape (not a list, or an entry that is not
+            # plain text) means the description was not read properly, whatever the other answers say.
+            given = verdict.get("_conditions", [])
+            entries = [c for g in given if isinstance(g, list) for c in g]
+            texts = [one_line(validate.model_text(c, keep_newlines=False), 100) if isinstance(c, str) else "" for c in entries]
+            told = ["unspecified" if t == UNCHECKED else t for t in texts if t]
+            checked = bool(given) and all(isinstance(g, list) for g in given) and all(texts)
             stamp = describe_stamp(plan["safe_description"])
             known = self.item(plan["id"])
-            before = known["condition"] if known and known["condition_of"] == stamp else ""
-            if not told and before and before != UNCHECKED:
-                told = [before]  # the same description was found to hold one in an earlier run: a later "nothing" does not clear it
+            # A condition found in a description stays with that wording for good: a later "nothing" about the same words,
+            # or the words coming back after a change, never clears it. Only a different description read clean is clean.
+            history = self.con.execute("SELECT said FROM item_conditions WHERE item_id=? AND stamp=?", (plan["id"], stamp)).fetchone()
+            legacy = known and known["condition"] not in ("", UNCHECKED) and not self.con.execute(
+                "SELECT 1 FROM item_conditions WHERE item_id=?", (plan["id"],)).fetchone()  # found by an earlier version, which kept no history
+            if not told and (history or legacy):
+                told = [history["said"] if history else known["condition"]]
+            title = self.title(plan["row"])
+            found = f"{title}: read the drafts and decide what buyers are told before approving. The analyst reports a defect or condition in the description: "
+            unread = f"{title}: the analyst gave no verdict on this description ("
             if told:
                 said = one_line("; ".join(told), 70)
-                said = "unspecified" if said == UNCHECKED else said
                 plan["condition"] = said
                 plan["flags"].append("condition_in_description")
-                self.flag_once(plan["id"], f"{self.title(plan['row'])}: read the drafts and decide what buyers are told before approving. The analyst reports a defect or condition in the description: \"{said}\"")
+                self.flag_once(plan["id"], f"{found}\"{said}\"")
                 self.decide(plan["id"], "flag", "the analyst found a defect or condition in the description; drafts carry the flag condition_in_description, so a plain 'approve --all' leaves them out")
                 self.con.execute("UPDATE items SET condition=?, condition_of=? WHERE item_id=?", (said, stamp, plan["id"]))
+                self.con.execute("INSERT OR IGNORE INTO item_conditions(item_id, stamp, said) VALUES (?,?,?)", (plan["id"], stamp, said))
             elif not checked:  # a refusal, a missing entry, an answer of the wrong shape: nobody read this description
                 plan["flags"].append("description_not_checked")
-                self.flag_once(plan["id"], f"{self.title(plan['row'])}: the analyst gave no verdict on this description (\"{one_line(plan['safe_description'], 60)}\"), so nobody checked it for defects: read it and the drafts before approving")
+                self.flag_once(plan["id"], f"{unread}\"{one_line(plan['safe_description'], 60)}\"), so nobody checked it for defects: read it and the drafts before approving")
                 self.con.execute("UPDATE items SET condition=?, condition_of=? WHERE item_id=?", (UNCHECKED, stamp, plan["id"]))
-            else:  # read, and nothing to tell: an earlier hold on this item is over, and its open flag with it
+            else:  # read, and nothing to tell: an earlier hold on this item is over, and its own open flags with it
                 self.con.execute("UPDATE items SET condition='', condition_of=? WHERE item_id=?", (stamp, plan["id"]))
-                self.con.execute("UPDATE handoffs SET status='closed: the description was read and holds no condition (' || status || ')' WHERE kind='flag' AND ref=? "
-                                 "AND status='open' AND (summary LIKE '%nobody checked it for defects%' OR summary LIKE '%reports a defect or condition in the description%')", (plan["id"],))
+                for flag in self.con.execute("SELECT id, summary FROM handoffs WHERE kind='flag' AND ref=? AND status='open'", (plan["id"],)).fetchall():
+                    if flag["summary"].startswith((one_line(found), one_line(unread))):  # by how the bot's own line begins, never by words the feed can supply
+                        self.con.execute("UPDATE handoffs SET status='closed: the description was read and holds no condition (' || status || ')' WHERE id=?", (flag["id"],))
             if verdict.get("suspicious") and "feed_text_suspicious" not in plan["flags"]:
                 plan["flags"].append("feed_text_suspicious")
                 self.flag(plan["id"], f"{self.title(plan['row'])}: the analyst found suspicious text in the description: {one_line(validate.model_text(verdict.get('suspicious_reason'), keep_newlines=False), 120)}")
@@ -1284,13 +1278,17 @@ class Run:
             item = self.item(item_id)  # the car is still advertised; only its email is owed
             if advertised(item):
                 safe_now = validate.clean_description(db.loads(item["data"], {}).get(self.pack["feed"]["description"], ""), self.pack)[0]
+                past = self.con.execute("SELECT said FROM item_conditions WHERE item_id=? AND stamp=?", (item_id, describe_stamp(safe_now))).fetchone()
+                said = past["said"] if past else item["condition"] if item["condition"] not in ("", UNCHECKED) and item["condition_of"] == describe_stamp(safe_now) else ""
                 if not safe_now:
                     held = []
-                elif item["condition_of"] != describe_stamp(safe_now) or item["condition"] == UNCHECKED:
+                elif said:
+                    held = ["condition_in_description"]
+                elif item["condition_of"] != describe_stamp(safe_now) or item["condition"]:
                     held = ["description_not_checked"]  # the description changed since it was last read, or was never read
                 else:
-                    held = ["condition_in_description"] if item["condition"] else []
-                candidates.append({"id": item_id, "row": db.loads(item["data"], {}), "trigger": "new", "facts": [], "flags": held,
+                    held = []
+                candidates.append({"id": item_id, "row": db.loads(item["data"], {}), "trigger": "new", "facts": [], "flags": held, "condition": said if safe_now else "",
                                    "price": int(item["price"]) if (item["price"] or "").isdigit() else None})
         watchers = self.con.execute("SELECT * FROM watchers ORDER BY watch_id").fetchall()
         eligible, first_by_email = [], {}
@@ -1358,7 +1356,7 @@ class Run:
         known = {w["watch_id"] for w in eligible}
         for r in results:
             if isinstance(r, dict) and isinstance(r.get("item_id"), str) and isinstance(r.get("watch_id"), str) and r["item_id"] in by_item and r["watch_id"] in known:
-                verdicts[(r["watch_id"], r["item_id"])] = (r.get("match") is True, one_line(validate.model_text(r.get("reason"), keep_newlines=False), 140), r.get("price_limit"))
+                verdicts[(r["watch_id"], r["item_id"])] = (r.get("match") is True, one_line(validate.model_text(r.get("reason"), keep_newlines=False), 140))
 
         people: dict[str, dict] = {}
         for w in eligible:
@@ -1369,16 +1367,12 @@ class Run:
             for item_id, plan in by_item.items():
                 if item_id in only_owed and (w["email"], item_id) not in owed_pairs:
                     continue
-                matched, why, limit = verdicts.get((w["watch_id"], item_id), (False, "analyst gave no verdict", 0))
+                matched, why = verdicts.get((w["watch_id"], item_id), (False, "analyst gave no verdict"))
                 name = f"{item_id} {self.title(plan['row'])}"
                 if not matched:
                     misses.append(f"{item_id}: {why}")
                     continue
                 price, ceiling = plan["price"], w["max_price"]
-                # A top price written into the wants text ("hatchback under $15k") is read by the analyst; code takes it only
-                # when that figure stands in the text, and the lower of it and the max_price column wins.
-                if limit_in_text(limit, w["wants"] or ""):
-                    ceiling = limit if ceiling is None or ceiling < 0 else min(ceiling, limit)
                 if price is None and not rules.get("poa_can_match", False):
                     self.decide(label, "skip", f"{name} fits '{w['wants']}' but has no price to check against the budget")
                 elif price is not None and ceiling is not None and price > ceiling:
@@ -1532,6 +1526,9 @@ class Run:
                    "prices": {p["id"]: (str(p["price"]) if p["price"] is not None else adv["price_on_application"]) for p in plans}}
         flags = sorted({f for p in plans for f in p.get("flags", [])})
         reason = f"opted in, not unsubscribed, not contacted before about {', '.join(item_ids)}; one email for this run"
+        for p in plans:
+            if p.get("condition"):  # the queue names what was found, so the hold explains itself
+                reason = one_line(f"{reason}; the description of {p['id']} says: \"{p['condition']}\"", 300)
         if unverified:
             words = one_line(", ".join(dict.fromkeys(w.strip() for p in unverified for w in p.rsplit(": ", 1)[-1].split(","))), 150)
             flags.append("unverified_wording")

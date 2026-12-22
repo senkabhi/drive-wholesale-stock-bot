@@ -1,6 +1,6 @@
 # Run #2: 2026-12-22
 
-Status: completed. Data: `data/day2`. Started 2026-12-22T09:20:13+00:00, finished 2026-12-22T09:20:40+00:00.
+Status: completed. Data: `data/day2`. Started 2026-12-22T11:02:13+00:00, finished 2026-12-22T11:02:52+00:00.
 
 ## Decisions, one line each
 
@@ -11,15 +11,15 @@ Status: completed. Data: `data/day2`. Started 2026-12-22T09:20:13+00:00, finishe
 | 10609 | takedown | sold: 3 live ad(s) taken down in this run |
 | reply 10628 | handoff | to Shane (price negotiation): Offers $14k for the 2017 Mazda CX-3 Maxx DK and asks whether it can be shipped to Perth. |
 | reply W-1 | unsubscribe | Amy C. asked to stop: amy.c@example.com is suppressed for good, no reply is sent |
-| reply W-4 | handoff | to Shane (sold car enquiry): Asks whether the 2021 Range Rover Sport DI6 SE (marked sold) is still available and requests a Saturday viewing. \[stock 10609 is sold\] |
+| reply W-4 | handoff | to Shane (sold car enquiry): Asks whether the 2021 Range Rover Sport (listed as sold) is still available and requests a viewing on Saturday. \[stock 10609 is sold\] |
 | 10636 | advertise | price dropped from $19,980 to $19,480: $500 meets the $500 threshold; 3 drafts queued for approval |
 | 10710 | advertise | new to the feed, available, 20 photos, $33,880; 3 drafts queued for approval |
 | W-1 Amy C. | skip | unsubscribed (reply via email, 2026-12-21T19:10+10:00): permanent, never emailed |
 | W-2 Ben D. | skip | not opted in (needs 'Y'): never emailed |
 | W-5 Amy C. | skip | unsubscribed (reply via email, 2026-12-21T19:10+10:00): permanent, never emailed |
 | W-3 Cara E. | skip | no new car fits 'full-size ute': 10710: RAV4 is a mid-size SUV, not a full-size ute. |
-| W-4 Dan F. | skip | no new car fits 'luxury SUV': 10710: RAV4 GX is a mainstream base-grade SUV, not a luxury SUV. |
-| W-6 Eve H. | match | 10710 2022 Toyota RAV4 GX fits 'Toyota RAV4' (Item is a Toyota RAV4 as requested.); $33,880 is within $35,000 |
+| W-4 Dan F. | skip | no new car fits 'luxury SUV': 10710: RAV4 GX is a mainstream base-spec SUV, not a luxury SUV. |
+| W-6 Eve H. | match | 10710 2022 Toyota RAV4 GX fits 'Toyota RAV4' (Item is a Toyota RAV4, exactly the requested model.); $33,880 is within $35,000 |
 | W-6 Eve H. | email | one email about 10710 queued for approval |
 
 ## Hand-offs and flags raised in this run
@@ -29,7 +29,7 @@ Status: completed. Data: `data/day2`. Started 2026-12-22T09:20:13+00:00, finishe
   summary: Offers $14k for the 2017 Mazda CX-3 Maxx DK and asks whether it can be shipped to Perth.
   message: "Will you take $14k? I'm in Perth, can you ship it?"
 #5 HAND-OFF to Shane · reply on W-4 via email at 2026-12-22T08:20+10:00 · sold_car_enquiry
-  summary: Asks whether the 2021 Range Rover Sport DI6 SE (marked sold) is still available and requests a Saturday viewing. [stock 10609 is sold]
+  summary: Asks whether the 2021 Range Rover Sport (listed as sold) is still available and requests a viewing on Saturday. [stock 10609 is sold]
   message: "Is the Range Rover still available? Can I see it Saturday?"
 ```
 
@@ -38,66 +38,66 @@ Status: completed. Data: `data/day2`. Started 2026-12-22T09:20:13+00:00, finishe
 ```
 #22 [published] takedown · 10609
   why: 10609 sold: take down the live ads on instagram, marketplace, meta_ad
-  approved by auto: safety rule at 2026-12-22T09:20:13+00:00 (applied in the same run; a take-down only removes ads)
+  approved by auto: safety rule at 2026-12-22T11:02:13+00:00 (applied in the same run; a take-down only removes ads)
   take down: instagram, marketplace, meta_ad
 
 #23 [pending] ad · marketplace · 10636 2023 MG ZST Essence
   why: price dropped from $19,980 to $19,480: $500 meets the $500 threshold
   title (39 chars):
     2023 MG ZST Essence, 47,450 km, $19,480
-  description (332 chars):
-    2023 MG ZST Essence with 47,450 km on the odometer. Price reduced. Now $19,480, was $19,980. Balance of factory warranty. Panoramic roof. Finance available. Delivery available Australia wide. Message or call Drive Wholesale to find out more or book a test drive. Located in Arundel, Gold Coast.
+  description (281 chars):
+    2023 MG ZST Essence with 47,450 km on the odometer. Price reduced to $19,480, was $19,980. Balance of factory warranty. Panoramic roof. Finance available. Delivery available Australia wide. Message or call Drive Wholesale to book a test drive.
     
     Drive Wholesale, Arundel. DL 3337856
 
 #24 [pending] ad · instagram · 10636 2023 MG ZST Essence
   why: price dropped from $19,980 to $19,480: $500 meets the $500 threshold
-  caption (316 chars):
-    Price drop on this 2023 MG ZST Essence. Now $19,480, was $19,980. 47,450 km on the odometer. Balance of factory warranty. Panoramic roof. Finance available. Message or call Drive Wholesale to find out more.
+  caption (329 chars):
+    2023 MG ZST Essence with 47,450 km. Now $19,480, was $19,980. Balance of factory warranty and a panoramic roof. Finance available. Delivery available Australia wide. Message or call Drive Wholesale to book a test drive.
     
     Drive Wholesale, Arundel. DL 3337856
     
-    #mgzst #mgzstessence #goldcoastcars #arundel #goldcoast #usedcars #qld
+    #mgzst #mgzstessence #goldcoastcars #arundel #goldcoast #usedcars #suv
 
 #25 [pending] ad · meta_ad · 10636 2023 MG ZST Essence
   why: price dropped from $19,980 to $19,480: $500 meets the $500 threshold
-  primary_text (113 chars):
-    2023 MG ZST Essence, 47,450 km. Now $19,480, was $19,980. Finance available. Drive Wholesale, Arundel. DL 3337856
+  primary_text (110 chars):
+    2023 MG ZST Essence, 47,450 km. Now $19,480, was $19,980. Panoramic roof. Drive Wholesale, Arundel. DL 3337856
   headline (37 chars):
-    Price reduced on this MG ZST Essence.
+    Message or call to book a test drive.
 
 #26 [pending] ad · marketplace · 10710 2022 Toyota RAV4 GX
   why: new to the feed, available, 20 photos, $33,880
   title (39 chars):
     2022 Toyota RAV4 GX, 61,000 km, $33,880
-  description (286 chars):
-    2022 Toyota RAV4 GX. 61,000 km. $33,880. Two-wheel drive. One owner. New in stock at our Arundel yard on the Gold Coast. Finance and warranty available. Australia wide delivery options. Message or call the Drive Wholesale team to book a test drive.
+  description (308 chars):
+    2022 Toyota RAV4 GX. 61,000 km on the odometer. Two-wheel drive. One owner. Price $33,880. New in stock at our Arundel yard. Finance and warranty available. Delivery available Australia wide. Message or call Drive Wholesale to book a test drive or arrange an inspection.
     
     Drive Wholesale, Arundel. DL 3337856
 
 #27 [pending] ad · instagram · 10710 2022 Toyota RAV4 GX
   why: new to the feed, available, 20 photos, $33,880
-  caption (310 chars):
-    2022 Toyota RAV4 GX. 61,000 km. $33,880. Two-wheel drive. One owner. New in stock at our Arundel yard on the Gold Coast. Finance and warranty available. Message the Drive Wholesale team to book a test drive.
+  caption (317 chars):
+    New in stock: 2022 Toyota RAV4 GX. 61,000 km. Two-wheel drive, one owner. $33,880. Finance and warranty available, with delivery Australia wide. Message or call Drive Wholesale to book a test drive in Arundel.
     
     Drive Wholesale, Arundel. DL 3337856
     
-    #toyotarav4 #rav4gx #goldcoastcars #arundel #usedsuv #goldcoast
+    #toyotarav4 #rav4 #rav4gx #toyota #goldcoastcars #goldcoast #arundel
 
 #28 [pending] ad · meta_ad · 10710 2022 Toyota RAV4 GX
   why: new to the feed, available, 20 photos, $33,880
-  primary_text (120 chars):
-    2022 Toyota RAV4 GX, 61,000 km, one owner. $33,880. Finance and warranty available. Drive Wholesale, Arundel. DL 3337856
-  headline (29 chars):
-    2022 Toyota RAV4 GX. $33,880.
+  primary_text (107 chars):
+    2022 Toyota RAV4 GX, 61,000 km, one owner. $33,880. Finance available. Drive Wholesale, Arundel. DL 3337856
+  headline (32 chars):
+    2022 Toyota RAV4 GX for $33,880.
 
 #29 [pending] email · to Eve H. <eve.h@example.com> · about 10710
   why: opted in, not unsubscribed, not contacted before about 10710; one email for this run
-  subject: 2022 Toyota RAV4 GX now in stock at Drive Wholesale
-  body (364 chars):
+  subject: 2022 Toyota RAV4 GX new in stock at Drive Wholesale
+  body (357 chars):
     Hi Eve,
     
-    Good news. You asked us to watch for a Toyota RAV4, and one has just arrived in stock at our Arundel yard. Here are the details:
+    Good news. You asked us to watch for a "Toyota RAV4", and one has just arrived in our Arundel yard. Here are the details:
     
     - 2022 Toyota RAV4 GX (61,000 km): $33,880. Two-wheel drive. One owner.
     
@@ -111,7 +111,7 @@ Status: completed. Data: `data/day2`. Started 2026-12-22T09:20:13+00:00, finishe
 
 | Role | Calls | Input | Output | Cache write | Cache read | Cost US$ |
 |---|---|---|---|---|---|---|
-| analyst | 5 | 984 | 582 | 952 | 3841 | 0.0211 |
-| writer | 3 | 790 | 2595 | 0 | 9840 | 0.0570 |
-| reviewer | 3 | 1718 | 292 | 0 | 7365 | 0.0142 |
-| total | 11 | 25490 | 3469 | | | 0.0923 |
+| analyst | 5 | 984 | 563 | 952 | 3676 | 0.0207 |
+| writer | 4 | 1163 | 4344 | 0 | 13237 | 0.0942 |
+| reviewer | 3 | 1701 | 54 | 0 | 7365 | 0.0094 |
+| total | 12 | 29078 | 4961 | | | 0.1243 |

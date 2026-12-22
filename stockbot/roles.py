@@ -91,7 +91,7 @@ def vet_system(pack: Pack) -> str:
     )
 
 
-MATCH_SCHEMA = _obj({"results": _arr(_obj({"watch_id": STR, "item_id": STR, "match": BOOL, "reason": STR, "price_limit": {"type": "integer"}}))})
+MATCH_SCHEMA = _obj({"results": _arr(_obj({"watch_id": STR, "item_id": STR, "match": BOOL, "reason": STR}))})
 
 
 def match_system(pack: Pack) -> str:
@@ -104,10 +104,6 @@ def match_system(pack: Pack) -> str:
         "when the facts state it. Where they are silent you may use what is generally known about that named model, "
         "but never assume a number or a feature the data does not give.\n"
         "- Judge the match only on what kind of item it is. Price and consent are checked by code afterwards: never let them decide the match.\n"
-        "- price_limit: if 'wants' itself states the most the person will pay for the item (\"under $15k\", \"max $20,000\", "
-        "the upper end of a range), that amount in whole dollars; otherwise 0. A repayment, a weekly or monthly amount, "
-        "a deposit, a lower bound (\"nothing under $15k\") or a figure that is not money is not a price limit: 0. "
-        "Give the same price_limit on every result of one watcher.\n"
         "- Be strict. It is a match only if a careful salesperson would say this is what the person asked for. "
         "A different size class or a different type is not a match; so is a limit in 'wants' that the details do not meet.\n"
         "- Give one short line of reason for every pair, match or not.\n"
