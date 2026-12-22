@@ -305,7 +305,7 @@ function readLocal(key) { try { return localStorage.getItem(key) || ""; } catch 
 function dropLocal(key) { try { localStorage.removeItem(key); } catch (e) { storageOk = false; } }
 function keepLocal(key, value) { try { localStorage.setItem(key, value); } catch (e) { storageOk = false; if (!keepLocal.warned) { keepLocal.warned = true; toast("This browser is not keeping the demo between page loads (storage is blocked or full). It works until you reload.", true); } } }
 const CHECKS = { feed_text_suspicious: "The feed text for this car looked like an instruction to the bot. It was ignored. Read this draft before approving.",
-                 condition_not_in_copy: "The feed mentions a defect or condition that this draft leaves out. Decide what buyers are told before approving.",
+                 condition_in_description: "The feed description mentions a defect or condition. Read this draft and decide what buyers are told before approving.",
                  unverified_wording: "The checks could not verify some of this wording. Read it before approving." };
 const STATUS = { pending: "Waiting", approved: "Approved", published: "Published", withdrawn: "Withdrawn", rejected: "Rejected" };
 

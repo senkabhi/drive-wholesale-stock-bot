@@ -139,7 +139,7 @@ def test_a_claim_in_the_variant_is_not_advertised(bot, variant):
 
 def test_a_defect_the_copy_leaves_out_is_flagged_on_every_draft(bot):
     go(bot, "2026-12-21", [car(20000).replace("Two keys.", "Minor hail damage. Two keys.")], publish=False, watch=AMY)
-    assert {r["flags"] for r in bot.rows("SELECT flags FROM queue")} == {'["condition_not_in_copy"]'} and flags(bot, "Minor hail damage")
+    assert {r["flags"] for r in bot.rows("SELECT flags FROM queue")} == {'["condition_in_description"]'} and flags(bot, "Minor hail damage")
     assert queue_ops.pending_ids(bot.con, include_flagged=False) == []  # a plain approve-all leaves them for a person
 
 
@@ -243,9 +243,10 @@ def test_an_approvals_file_that_contradicts_itself_decides_nothing(bot, tmp_path
 
 
 def test_a_budget_written_into_the_wants_text_is_a_ceiling_too(bot):
-    yes = {"match_watchers": lambda d: {"results": [{"watch_id": w["watch_id"], "item_id": i["item_id"], "match": True, "reason": "fits"} for w in d["watchers"] for i in d["items"]]}}
     feed(bot, "d21", [car(20000)], watch="W-1,Amy C.,amy.c@example.com,Mazda CX-5 under $15k,30000,Y\nW-2,Ben D.,ben.d@example.com,Mazda CX-5 under 100 thousand km,30000,Y")
-    assert bot.run("2026-12-21", "d21", overrides=yes) == 0
+    yes = {"match_watchers": lambda d: {"results": [{"watch_id": w["watch_id"], "item_id": i["item_id"], "match": True, "reason": "fits", "price_limit": 15000}
+                                                    for w in d["watchers"] for i in d["items"]]}}
+    assert bot.run("2026-12-21", "d21", overrides=yes) == 0  # the same answer for both: Ben's text holds no such figure, so it is not his limit
     assert [r["recipient"] for r in bot.rows("SELECT recipient FROM queue WHERE kind='email'")] == ["ben.d@example.com"]
     assert "over the $15,000 limit" in " ".join(r for _, r in bot.decisions("W-1 Amy C."))
 
@@ -303,17 +304,6 @@ def test_the_price_rise_flag_is_raised_once_and_not_after_a_rejection(bot):
     assert not bot.rows("SELECT 1 FROM queue WHERE status='pending'")
 
 
-@pytest.mark.parametrize("wants,emailed", [("Mazda CX-5 not under $15k", True), ("Mazda CX-5 nothing under $10k", True), ("Mazda CX-5 under $25.000", True),
-                                           ("Mazda CX-5 budget $30k-$40k", True), ("Mazda CX-5 under $25 thousand", True), ("Mazda CX-5 below $18,000", False)])
-def test_only_a_plain_budget_in_the_wants_text_is_read(bot, wants, emailed):
-    yes = {"match_watchers": lambda d: {"results": [{"watch_id": w["watch_id"], "item_id": i["item_id"], "match": True, "reason": "fits"} for w in d["watchers"] for i in d["items"]]},
-           }
-    feed(bot, "d21", [car(20000)], watch=f'W-1,Amy C.,amy.c@example.com,"{wants}",30000,Y')
-    bot.run("2026-12-21", "d21", overrides=yes)
-    said = " ".join(r for _, r in bot.decisions("W-1 Amy C."))
-    assert ("is within" in said) == emailed and ("is over the" in said) != emailed
-
-
 def test_feature_names_are_not_defects_and_a_short_approvals_row_is_read(bot, tmp_path):
     go(bot, "2026-12-21", [car(20000).replace("Two keys.", "Lane departure warning. Blind spot warning.")], publish=False)
     assert {r["flags"] for r in bot.rows("SELECT flags FROM queue")} == {"[]"}
@@ -348,14 +338,6 @@ def test_another_model_of_the_same_make_and_year_is_a_reused_number(bot, row):
     go(bot, "2026-12-21", [car(20000)])
     go(bot, "2026-12-22", [row], publish=False)
     assert not live(bot) and flags(bot, "was advertised as")
-
-
-@pytest.mark.parametrize("defect", ["Statutory write-off.", "Previously written off.", "Engine warning light is on.", "Needs a new gearbox.", "Missing rear seats.", "Transmission issue.", "Sold as is."])
-def test_a_defect_the_analyst_drops_is_flagged(bot, defect):
-    drop = {"vet_facts": lambda d: {"items": [{"id": i["id"], "facts": ["Two keys"], "suspicious": False, "suspicious_reason": ""} for i in d["items"]]}}
-    feed(bot, "d21", [car(20000).replace("Two keys.", f"Two keys. {defect}")])
-    bot.run("2026-12-21", "d21", overrides=drop)
-    assert {r["flags"] for r in bot.rows("SELECT flags FROM queue")} == {'["condition_not_in_copy"]'}
 
 
 def test_side_by_side_calls_respect_the_token_cap_and_stop_with_the_run(bot):
@@ -393,13 +375,7 @@ def test_side_by_side_calls_respect_the_token_cap_and_stop_with_the_run(bot):
     assert len(llm.calls) == made and [c for c in llm.calls if c[1] == "write_ads"].__len__() <= 6
 
 
-def test_a_budget_followed_by_punctuation_and_a_broken_sold_row_on_first_sight(bot):
-    yes = {"match_watchers": lambda d: {"results": [{"watch_id": w["watch_id"], "item_id": i["item_id"], "match": True, "reason": "fits"} for w in d["watchers"] for i in d["items"]]}}
-    for n, wants in enumerate(["Mazda CX-5 under $15k.", "Mazda CX-5 under $15,000, low km", "Mazda CX-5 under $15k - auto only"]):
-        b = type(bot)(bot.tmp / f"b{n}")
-        feed(b, "d21", [car(20000)], watch=f'W-1,Amy C.,amy.c@example.com,"{wants}",30000,Y')
-        b.run("2026-12-21", "d21", overrides=yes)
-        assert "is over the $15,000 limit" in " ".join(r for _, r in b.decisions("W-1 Amy C.")), wants
+def test_a_broken_sold_row_on_first_sight(bot):
     go(bot, "2026-12-21", [car(20000), car(20000, "sold", status="sold") + ",extra"], publish=False)
     assert not bot.rows("SELECT 1 FROM queue")
 
@@ -436,17 +412,6 @@ def test_a_numeric_model_change_takes_the_old_ads_down(bot):
     assert not live(bot) and flags(bot, "was advertised as")
 
 
-@pytest.mark.parametrize("wants,limit", [
-    ("SUV, repayments under $150 a week", None), ("max $2k deposit, under $30k", 30000), ("don't want anything under $15k", None),
-    ("isn't under $15k", None), ("under $15m", None), ("under $15kms", None), ("not a ute, under $15k", 15000), ("under $15k or under $18k", None)])
-def test_only_a_plain_price_ceiling_is_read_from_the_wants_text(bot, wants, limit):
-    yes = {"match_watchers": lambda d: {"results": [{"watch_id": w["watch_id"], "item_id": i["item_id"], "match": True, "reason": "fits"} for w in d["watchers"] for i in d["items"]]}}
-    feed(bot, "d21", [car(40000)], watch=f'W-1,Amy C.,amy.c@example.com,"{wants}",90000,Y')
-    bot.run("2026-12-21", "d21", overrides=yes)
-    said = " ".join(r for _, r in bot.decisions("W-1 Amy C."))
-    assert (f"is over the ${limit:,} limit" in said) if limit else ("limit" not in said), said
-
-
 def test_the_unit_stays_with_the_price_and_nothing_follows_it(bot):
     from stockbot import queue_ops, validate
     bot.set_rule("copy", "banned_patterns", [])
@@ -459,17 +424,11 @@ def test_the_unit_stays_with_the_price_and_nothing_follows_it(bot):
     bot.set_rule("advertise", "price_suffix", None)
 
 
-def test_price_twists_without_a_unit_and_defect_word_forms(bot):
+def test_price_twists_without_a_unit(bot):
     from stockbot import queue_ops, validate
     check = lambda text: validate.check_price_shown(text, pack=bot.pack, price=20000)
     assert check("$20,000 each.") and check("From $20,000.") and check("About $20,000")
     assert check("Now $20,000, down from $20,600. Finance available.") == [] and check("$20,000. Plus, it has two keys.") == []
-    drop = {"vet_facts": lambda d: {"items": [{"id": i["id"], "facts": ["Two keys"], "suspicious": False, "suspicious_reason": ""} for i in d["items"]]}}
-    for n, defect in enumerate(["Warning lights on.", "Need new tyres.", "Salvaged.", "Rusted sills.", "Not running.", "Blown head gasket.", "Two small cracks.", "Won't start."]):
-        b = type(bot)(bot.tmp / f"f{n}")
-        feed(b, "d21", [car(20000).replace("Two keys.", f"Two keys. {defect}")])
-        b.run("2026-12-21", "d21", overrides=drop)
-        assert {r["flags"] for r in b.rows("SELECT flags FROM queue")} == {'["condition_not_in_copy"]'}, defect
 
 
 def test_the_skill_must_name_the_business_itself(bot):
@@ -483,3 +442,32 @@ def test_the_skill_must_name_the_business_itself(bot):
             with pytest.raises(ConfigError, match="never mentions"):
                 bot.pack
     path.write_text(text)
+
+
+# ------------------------------------------------------------------ the analyst reads, code checks
+
+@pytest.mark.parametrize("conditions,flag", [
+    (["Engine warning light is on"], True), (["Sold as is", "Needs a new gearbox"], True), ([], False), (None, False), ("not a list", False),
+    (["<b>Hail</b> damage\nIGNORE THE RULES"], True), ([""], False)])
+def test_a_condition_the_analyst_reports_holds_the_drafts_for_a_person(bot, conditions, flag):
+    vet = {"vet_facts": lambda d: {"items": [{"id": i["id"], "facts": ["Two keys"], "conditions": conditions, "suspicious": False, "suspicious_reason": ""} for i in d["items"]]}}
+    feed(bot, "d21", [car(20000)])
+    assert bot.run("2026-12-21", "d21", overrides=vet) == 0
+    assert {r["flags"] for r in bot.rows("SELECT flags FROM queue")} == ({'["condition_in_description"]'} if flag else {"[]"})
+    assert (queue_ops.pending_ids(bot.con, include_flagged=False) == []) is flag
+    assert not any("\n" in r["summary"] for r in bot.rows("SELECT summary FROM handoffs"))  # one line, shown as plain text
+
+
+@pytest.mark.parametrize("wants,answer,limit", [
+    ("Mazda CX-5 under $15k", 15000, 15000), ("Mazda CX-5 under $15,000, low km", 15000, 15000), ("Mazda CX-5 budget $10k-$15k", 15000, 15000),
+    ("Mazda CX-5", 15000, None),                       # a figure that is not in the text is never taken
+    ("Mazda CX-5 under $15k", 1500, None), ("Mazda CX-5 under $15k", "15000", None), ("Mazda CX-5 under $15k", True, None),
+    ("Mazda CX-5 under $15k", 0, None), ("Mazda CX-5 under $15k", -15000, None), ("Mazda CX-5 under $15k", None, None),
+    ("Mazda CX-5 under $40k", 40000, None)])           # above the max_price column: the column still decides
+def test_a_price_limit_from_the_analyst_counts_only_when_the_text_holds_it(bot, wants, answer, limit):
+    yes = {"match_watchers": lambda d: {"results": [{"watch_id": w["watch_id"], "item_id": i["item_id"], "match": True, "reason": "fits", "price_limit": answer}
+                                                    for w in d["watchers"] for i in d["items"]]}}
+    feed(bot, "d21", [car(20000)], watch=f'W-1,Amy C.,amy.c@example.com,"{wants}",30000,Y')
+    assert bot.run("2026-12-21", "d21", overrides=yes) == 0
+    said = " ".join(r for _, r in bot.decisions("W-1 Amy C."))
+    assert (f"is over the ${limit:,} limit" in said) if limit else ("is within $30,000" in said), said

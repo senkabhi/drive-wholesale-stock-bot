@@ -41,6 +41,15 @@ NEUTRAL_EVENTS = ["update", "updated", "existing", "current", "unchanged", "reli
 NO_COUNT = 10 ** 9  # stands for the photo count where the feed has none: always enough, never printed
 
 
+def limit_in_text(limit, wants: str) -> bool:
+    """A price limit the analyst read out of the wants text counts only when that figure is written there: 15000 for
+    "$15,000" or "$15k". Anything else the analyst returns is ignored and the max_price column decides alone."""
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
+        return False
+    figures = {n.replace(",", "") for n in re.findall(r"\d[\d,]*", wants)}
+    return str(limit) in figures or (limit % 1000 == 0 and str(limit // 1000) in figures)
+
+
 def one_edit(a: str, b: str) -> bool:
     """One letter added, dropped, changed or swapped with its neighbour: a spelling fix."""
     if abs(len(a) - len(b)) > 1:
@@ -993,13 +1002,13 @@ class Run:
             quiet = [c for c in unused if not any(d and d in validate._norm(c) for d in said)]
             if quiet:
                 self.decide(plan["id"], "drop fact", f"description text not used in the copy: {one_line('; '.join(quiet), 160)}")
-            tell = [re.compile(r"(?<![a-z])" + r"[\s-]*".join(re.escape(part) for part in re.split(r"[\s-]+", str(w).lower().strip())) + r"(?:s|es|d|ed|ing)?(?![a-z])")
-                    for w in self.pack["feed"].get("disclosure_words", []) if str(w).strip()]  # a word, or a phrase such as "warning light"; plurals and tenses count
-            owed = [c for c in unused if any(t.search(c.lower()) for t in tell)]
-            if owed:
-                plan["flags"].append("condition_not_in_copy")
-                self.flag(plan["id"], f"{self.title(plan['row'])}: the feed says \"{one_line('; '.join(owed), 120)}\" and the drafts do not mention it: decide what buyers are told before approving")
-                self.decide(plan["id"], "flag", "the description mentions a defect or condition the copy leaves out; drafts carry the flag condition_not_in_copy, so a plain 'approve --all' leaves them out")
+            # A defect or a condition a buyer must be told about is the analyst's reading of the description, not a word list:
+            # whenever one is reported, a person reads the drafts before anything is approved.
+            told = [t for t in (one_line(validate.model_text(c, keep_newlines=False), 100) for c in validate.as_list(verdict.get("conditions"))[:6]) if t]
+            if told:
+                plan["flags"].append("condition_in_description")
+                self.flag(plan["id"], f"{self.title(plan['row'])}: the description mentions a defect or condition (\"{one_line('; '.join(told), 140)}\"): read the drafts and decide what buyers are told before approving")
+                self.decide(plan["id"], "flag", "the analyst found a defect or condition in the description; drafts carry the flag condition_in_description, so a plain 'approve --all' leaves them out")
             if verdict.get("suspicious") and "feed_text_suspicious" not in plan["flags"]:
                 plan["flags"].append("feed_text_suspicious")
                 self.flag(plan["id"], f"{self.title(plan['row'])}: the analyst found suspicious text in the description: {one_line(validate.model_text(verdict.get('suspicious_reason'), keep_newlines=False), 120)}")
@@ -1296,7 +1305,7 @@ class Run:
         known = {w["watch_id"] for w in eligible}
         for r in results:
             if isinstance(r, dict) and isinstance(r.get("item_id"), str) and isinstance(r.get("watch_id"), str) and r["item_id"] in by_item and r["watch_id"] in known:
-                verdicts[(r["watch_id"], r["item_id"])] = (r.get("match") is True, one_line(validate.model_text(r.get("reason"), keep_newlines=False), 140))
+                verdicts[(r["watch_id"], r["item_id"])] = (r.get("match") is True, one_line(validate.model_text(r.get("reason"), keep_newlines=False), 140), r.get("price_limit"))
 
         people: dict[str, dict] = {}
         for w in eligible:
@@ -1307,27 +1316,16 @@ class Run:
             for item_id, plan in by_item.items():
                 if item_id in only_owed and (w["email"], item_id) not in owed_pairs:
                     continue
-                matched, why = verdicts.get((w["watch_id"], item_id), (False, "analyst gave no verdict"))
+                matched, why, limit = verdicts.get((w["watch_id"], item_id), (False, "analyst gave no verdict", 0))
                 name = f"{item_id} {self.title(plan['row'])}"
                 if not matched:
                     misses.append(f"{item_id}: {why}")
                     continue
                 price, ceiling = plan["price"], w["max_price"]
-                # A budget written into the wants text ("hatchback under $15k") counts as much as the max_price column: the lower one wins.
-                wants_text = w["wants"] or ""
-                found = set()
-                for said in re.finditer(r"\b(?:under|below|max(?:imum)?|up to|less than|no more than|budget(?: of)?)\s*\$\s*(\d{1,3}(?:,\d{3})+|\d+)\s*(k\b|thousand\b)?"
-                                        r"(?![A-Za-z\d]|[.,]\d|\s*(?:k|thousand)\b|\s+\d|\s*[-\u2013]\s*\$?\d|\s*(?:to|and|or)\s*\$)", wants_text, re.IGNORECASE):
-                    clause = re.split(r"[,.;:()]", wants_text[:said.start()])[-1].lower()  # the words that lead up to it, in the same clause
-                    after = wants_text[said.end():].lower()
-                    if re.search(r"\b(?:not|no|never|nothing|without)\b|n['\u2019]?t\b|\b(?:repayments?|payments?|deposit|instal?ments?)\b", clause):
-                        continue  # "don't want anything under $15k", "repayments under $150": not a ceiling on the price
-                    if re.match(r"\s*(?:(?:a|per|each|every)\s+|/\s*)?(?:week|wk|fortnight|month|mth|day|year|pw|pm|pa)\b|\s*(?:deposit|down|repayments?|payments?|instal?ments?)\b", after):
-                        continue  # "$150 a week", "$2k deposit"
-                    found.add(int(said.group(1).replace(",", "")) * (1000 if said.group(2) else 1))
-                if len(found) == 1:  # anything less plain ("$25.000", "$30k-$40k", "not under $15k", two different figures) is left to the max_price column
-                    stated = found.pop()
-                    ceiling = stated if ceiling is None or ceiling < 0 else min(ceiling, stated)
+                # A top price written into the wants text ("hatchback under $15k") is read by the analyst; code takes it only
+                # when that figure stands in the text, and the lower of it and the max_price column wins.
+                if limit_in_text(limit, w["wants"] or ""):
+                    ceiling = limit if ceiling is None or ceiling < 0 else min(ceiling, limit)
                 if price is None and not rules.get("poa_can_match", False):
                     self.decide(label, "skip", f"{name} fits '{w['wants']}' but has no price to check against the budget")
                 elif price is not None and ceiling is not None and price > ceiling:

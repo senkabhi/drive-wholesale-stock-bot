@@ -61,17 +61,6 @@ feed:
       - {after: '[ \t]+{next}\b', not_before: '(\$|\b(price|priced|pay|costs?|worth|reduced|dropped|down|was|previously)[ \t]*(to[ \t]+)?:?[ \t]*)'}
       - {not_before: '(\$|\b(for|at|only|just|pay|price|priced|now|from|to|was|previously|worth|over|under|with|is|it|costs?|reduced|dropped|down|make|find|has|ask|asking|odometer|odo|clock|done|travelled|kilometres?|kms?)\s*:?\s*((of|shows|reads|is|was|to)\s+)?)', not_after: '(\s?(km|kms|kilomet)|\s+on the (clock|odometer|odo))'}
   # A description clause with one of these words is not used as a fact: it is a price or urgency claim, not a feature.
-  # A description sentence with one of these that the copy leaves out is a defect or condition a buyer should hear about:
-  # the drafts are flagged and a person decides before anything is approved.
-  # Words that name a defect. Kept narrow on purpose: "lane departure warning" is a feature, so "warning" is not here.
-  # An entry may be a phrase: "warning light" is a defect, "lane departure warning" is not.
-  disclosure_words: [damage, damaged, hail, accident, crash, crashed, writeoff, write off, written off, repairable,
-                     warning light, engine light, airbag light, check engine, need, missing, not running, "won't start", wont start, head gasket,
-                     rollback, wound back, wovr, overheat, problem, problems, issue, issues, as is, pending, gearbox problem, salvage, flood, flooded,
-                     fault, faulty, defect, defects, crack, cracked, leak, leaks, leaking, rust, rusty, smokes, noise, noisy,
-                     encumbered, owing, unregistered, unroadworthy, recall, overheats, slipping, broken,
-                     worn, dent, dents, dented, scratch, scratches, scratched,
-                     tear, torn, stain, stained, chip, chipped, repair, repairs, repaired, respray, resprayed]
   fact_banned_words: [price, priced, now, was, only, cheapest, cheap, last, special, sale, deal, bargain, offer, week, today, hurry, must, urgent, ono, neg, negotiable, firm]
 
 # Columns the other files must have when they are present. A file without them stops the run.

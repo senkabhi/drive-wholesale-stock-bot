@@ -100,7 +100,7 @@ SHAPE = {
     "files": {"feed": STR, "watch_list": STR, "unsubscribe_log": STR, "replies": STR},
     "feed": {"max_field_length": INT, "id": STR, "event": STR, "price": STR, "old_price": STR, "photos": STR, "status": STR, "description": STR,
              "title_fields": LIST, "detail_fields": LIST, "detail_labels": MAP, "required_columns": LIST, "numeric_fields": LIST, "formats": MAP,
-             "name_words_allowed": LIST, "name_banned_words": LIST, "number_contexts": MAP, "disclosure_words": LIST, "fact_banned_words": LIST},
+             "name_words_allowed": LIST, "name_banned_words": LIST, "number_contexts": MAP, "fact_banned_words": LIST},
     "advertise": {"statuses": LIST, "sold_statuses": LIST, "known_statuses": LIST, "sold_events": LIST, "price_change_events": LIST, "new_events": LIST,
                   "known_events": LIST, "max_drafted_per_run": INT, "max_draft_attempts": INT, "min_photos": INT, "min_price_drop": None, "min_price": INT,
                   "max_price": INT, "max_price_drop_percent": NUM, "copy_attempts": INT, "price_suffix": STR, "price_on_application": STR, "poa_text": STR, "vet_items_per_call": INT},

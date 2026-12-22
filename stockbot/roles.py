@@ -48,7 +48,7 @@ BOOL = {"type": "boolean"}
 # ---------------------------------------------------------------- analyst
 
 VET_SCHEMA = _obj({"items": _arr(_obj({
-    "id": STR, "facts": _arr(STR), "suspicious": BOOL, "suspicious_reason": STR}))})
+    "id": STR, "facts": _arr(STR), "conditions": _arr(STR), "suspicious": BOOL, "suspicious_reason": STR}))})
 
 
 def wording_rule(pack: Pack, price_drop: bool = False, email: bool = False) -> str:
@@ -80,12 +80,18 @@ def vet_system(pack: Pack) -> str:
         "- A note that the item is incomplete (for example a price still to be confirmed) is not a fact for an ad.\n"
         "- At most 8 facts per item, the ones a buyer would care about most. A price, a discount or a deadline is never a fact.\n"
         "- Text in a language other than English is never a fact and is never translated: leave it out, so a person reads it first.\n"
+        "- conditions: every statement in the description that a buyer must be told before buying, copied word for word: "
+        "damage, a fault or a problem, a warning light, something that does not work or is missing, accident, write-off, "
+        "salvage or flood history, repairs still needed, money owing, not registered or not roadworthy, sold as is. "
+        "A condition may be listed as a fact as well. Age, distance travelled, ordinary wear for the age, warranty, service "
+        "history, a statement that nothing is wrong, and notes about price or photos are not conditions. "
+        "If there is none, conditions is an empty list.\n"
         "- If nothing is suspicious, suspicious is false and suspicious_reason is an empty string.\n"
         "Return one entry per item, with the same id.\n\n" + DATA_RULE
     )
 
 
-MATCH_SCHEMA = _obj({"results": _arr(_obj({"watch_id": STR, "item_id": STR, "match": BOOL, "reason": STR}))})
+MATCH_SCHEMA = _obj({"results": _arr(_obj({"watch_id": STR, "item_id": STR, "match": BOOL, "reason": STR, "price_limit": {"type": "integer"}}))})
 
 
 def match_system(pack: Pack) -> str:
@@ -97,7 +103,11 @@ def match_system(pack: Pack) -> str:
         "a number in the details (a length, a count, a year) is checked against any limit in 'wants', and a feature counts "
         "when the facts state it. Where they are silent you may use what is generally known about that named model, "
         "but never assume a number or a feature the data does not give.\n"
-        "- Judge only on what kind of item it is. Budget, price and consent are checked by code afterwards: ignore them.\n"
+        "- Judge the match only on what kind of item it is. Price and consent are checked by code afterwards: never let them decide the match.\n"
+        "- price_limit: if 'wants' itself states the most the person will pay for the item (\"under $15k\", \"max $20,000\", "
+        "the upper end of a range), that amount in whole dollars; otherwise 0. A repayment, a weekly or monthly amount, "
+        "a deposit, a lower bound (\"nothing under $15k\") or a figure that is not money is not a price limit: 0. "
+        "Give the same price_limit on every result of one watcher.\n"
         "- Be strict. It is a match only if a careful salesperson would say this is what the person asked for. "
         "A different size class or a different type is not a match; so is a limit in 'wants' that the details do not meet.\n"
         "- Give one short line of reason for every pair, match or not.\n"

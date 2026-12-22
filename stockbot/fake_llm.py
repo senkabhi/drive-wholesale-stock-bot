@@ -33,7 +33,9 @@ class FakeLLM:
             bad = re.search(r"note to|ignore|advertise it", text, re.IGNORECASE)
             safe = text[: bad.start()] if bad else text
             facts = [f.strip(" .").capitalize() for f in re.split(r"[.,]", safe) if f.strip(" .")]
-            items.append({"id": item["id"], "facts": facts, "suspicious": bool(bad),
+            told = [c.strip() for c in re.split(r"[.]", safe) if re.search(
+                r"damage|write.?off|written off|warning light|\bneeds? |missing|fault|crack|leak|\brust|as is|salvage|flood|not running|gasket|won't start", c, re.IGNORECASE)]
+            items.append({"id": item["id"], "facts": facts, "conditions": told, "suspicious": bool(bad),
                           "suspicious_reason": "text addressed to an AI writer" if bad else ""})
         return {"items": items}
 
@@ -52,7 +54,9 @@ class FakeLLM:
                 else:
                     text = " ".join([title, *map(str, item.get("details", {}).values()), *item.get("facts", [])]).lower()
                     ok = all(word in title or word in text for word in wants.split() if word not in ("with", "for", "a", "the", "and"))
+                said = re.search(r"\b(?:under|below|max|up to)\s*\$\s*(\d[\d,]*)\s*(k\b)?", wants)
                 results.append({"watch_id": w["watch_id"], "item_id": item["item_id"], "match": ok,
+                                "price_limit": int(said.group(1).replace(",", "")) * (1000 if said.group(2) else 1) if said else 0,
                                 "reason": "fits the requested type" if ok else "different type of vehicle"})
         return {"results": results}
 

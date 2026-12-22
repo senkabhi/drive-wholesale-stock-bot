@@ -18,7 +18,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
-uv run pytest               # 533 tests, no key or network needed
+uv run pytest               # 530 tests, no key or network needed
 scripts/three_runs.sh       # the three hand-back runs, results in runs/
 ```
 
@@ -53,7 +53,7 @@ Exit codes: `0` done, `2` a data file is missing or unreadable (nothing drafted)
 | 2 | Day 2, 2026-12-22, with the changes, the new watcher and the replies | 10609 taken down, 10636 re-advertised at $19,480, 10710 advertised, 1 email, 1 opt-out, 2 hand-offs |
 | 3 | Day 2 again with `stock_feed.csv` removed | exit code 2, an alert file, no model call, memory byte-identical |
 
-The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.35 for Run 1, 11 calls and US$0.08 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
+The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.27 for Run 1, 11 calls and US$0.09 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
 
 ## How it is built
 
@@ -156,10 +156,10 @@ No role is given tools. Each can only return JSON, which code then checks.
 
 | Area | What happens |
 |---|---|
-| Defects | A description that mentions damage, a write-off, a fault or "as is" either reaches the copy or every draft for that car carries the flag `condition_not_in_copy`, so a plain `approve --all` leaves it for a person. Description text the copy does not use is named in a reason line. Text in another language is never turned into a claim |
+| Defects | The analyst reads each description for anything a buyer must be told (damage, a fault, a write-off, money owing, "as is"). When it reports one, every draft for that car, and any email that lists it, carries the flag `condition_in_description`, so a plain `approve --all` leaves it for a person. No word list: on a trap set run with the real model it flagged 7 of 7 defects and none of 5 harmless descriptions ("lane departure warning", "no issues", "rust free"). Description text the copy does not use is named in a reason line. Text in another language is never turned into a claim |
 | Opt-outs | An opt-out behind the 200-reply cap still counts in that run. Stop wording past the cut of a very long message holds the address. An opt-out follows the watch id to a new address. A stop request in another language, or mixed with a question, holds the address for Shane instead of guessing. An empty unsubscribe log stops the run |
 | Consent | Two rows for one watch id that disagree on opt-in: nobody is emailed. Watch ids that differ only by case are two people. A name holding markup or a link is never greeted |
-| Budgets | "Hatchback under $15k" in the wants text is a ceiling too: the lower of that and `max_price` wins |
+| Budgets | A top price in the wants text ("hatchback under $15k", "$18k-$25k") is read by the analyst; code takes it only when that figure stands in the text, and the lower of it and `max_price` wins. A repayment, a deposit or a lower bound ("nothing under $15k") is not a limit |
 | Feed conflicts | When two rows disagree, the one that takes the car off sale wins. A row too broken to read that says "sold" still takes the ads down. An event the rules do not list is flagged, not ignored. A stock number reused for a different car takes the old ads down and drafts the new car. The same car under a second number is flagged |
 | Prices | A price outside `advertise.min_price` to `max_price` ($1 or $99,999,999) is never advertised. `16,88` is not read as $1,688. A price rise, or price on application becoming a price, on a live ad queues corrected drafts; the live ads stay up until those are approved. A rise too large to believe is flagged and nothing is drafted at it |
 | Car names | "Like New", "5yr Wty", "Hurry Last One", "RWC Rego" or a spelled-out phone number in a make, model or variant: flagged, not advertised |
@@ -305,7 +305,7 @@ A non-zero exit code is the signal to alert on. Approval and publishing stay man
 - The pipeline uses the MCP server for reading data only. `log_contact` and `create_handoff` are there for a person's own Claude session; the pipeline writes its own contacts and hand-offs inside the run's single transaction, so a run is still all or nothing.
 - A stopped run records opt-outs and sold-car take-downs only. A car that went to deposit, a new car or a reply that needs a person waits until that day's run is repeated; publishing is blocked in the meantime, and the next run flags a stopped day that was skipped.
 - A reply cannot be authenticated beyond the `reply_to` value the data gives.
-- The defect check works from a list of words and phrases in `rules.yaml` (`feed.disclosure_words`): a defect described in words outside it is not flagged, and a harmless sentence that uses one ("no issues") is flagged for a person. Feed-stated history claims ("one owner") are advertised as the feed gives them; the bot cannot verify them.
+- Whether a description mentions a defect is the analyst's judgement, so it can miss one or flag a harmless line; a flag only holds drafts for a person. Feed-stated history claims ("one owner") are advertised as the feed gives them; the bot cannot verify them.
 - The watch list is read as additions and changes: a person missing from today's file stays on it. Removing someone needs the unsubscribe log or an opt-in of N.
 - Year and odometer values are checked for shape, not for plausibility (a 1900 model year passes).
 - A feed with thousands of broken rows raises one flag per row.
