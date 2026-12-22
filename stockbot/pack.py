@@ -247,8 +247,8 @@ def load_pack(path: Path) -> Pack:
         raise ConfigError("rules.yaml: 'channels' must list at least one channel")
     check_shape(rules)
     name = str(rules["business"]["name"]).strip()
-    short = name.lower().split()[:2]
-    if name and name.lower() not in skill.lower() and not (len(short) == 2 and min(map(len, short)) >= 4 and " ".join(short) in skill.lower()):
+    trading = re.sub(r"(?:[\s,]+(?:pty|ltd|limited|inc|llc|plc|p/l)\.?)+\s*$", "", name, flags=re.IGNORECASE)  # "A1 Car Co Pty Ltd" trades as "A1 Car Co"
+    if name and name.lower() not in skill.lower() and not (trading and trading.lower() in skill.lower()):
         raise ConfigError(f"SKILL.md in {path} never mentions '{name}': it looks like another business's skill. Rewrite it for this business (rules.yaml wins where the two disagree)")
     footer = str(rules["business"]["footer"])
     for name, spec in rules["channels"].items():

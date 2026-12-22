@@ -18,7 +18,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
-uv run pytest               # 502 tests, no key or network needed
+uv run pytest               # 533 tests, no key or network needed
 scripts/three_runs.sh       # the three hand-back runs, results in runs/
 ```
 
@@ -53,7 +53,7 @@ Exit codes: `0` done, `2` a data file is missing or unreadable (nothing drafted)
 | 2 | Day 2, 2026-12-22, with the changes, the new watcher and the replies | 10609 taken down, 10636 re-advertised at $19,480, 10710 advertised, 1 email, 1 opt-out, 2 hand-offs |
 | 3 | Day 2 again with `stock_feed.csv` removed | exit code 2, an alert file, no model call, memory byte-identical |
 
-The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.39 for Run 1, 11 calls and US$0.09 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
+The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.35 for Run 1, 11 calls and US$0.08 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
 
 ## How it is built
 

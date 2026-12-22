@@ -355,10 +355,15 @@ def check_price_shown(text: str, *, pack: Pack, price: int | None) -> list[str]:
         return [f"the price {money(price)} must be shown exactly"]
     suffix = str(pack["advertise"].get("price_suffix") or "").split()
     if suffix:  # every dollar figure carries the unit, word for word: "$650 per weekend" or a bare "$650" beside a good one does not pass
-        unit = r"\s+" + r"\s+".join(re.escape(word) for word in suffix) + r"(?![A-Za-z])"
+        unit = r"[ \t\u00a0]+" + r"[ \t\u00a0]+".join(re.escape(word) for word in suffix) + r"(?![A-Za-z])"  # same line: a title may not leave it to the description
         for figure in re.finditer(r"\$\s?\d[\d,]*", text):
             if not re.match(unit, text[figure.end():], re.IGNORECASE):
                 return [f"every price must be shown with its unit, as '{shown(pack, price)}'"]
+    unit = r"(?:[ \t\u00a0]+" + r"[ \t\u00a0]+".join(re.escape(word) for word in suffix) + r"(?![A-Za-z]))?+" if suffix else ""
+    twist = re.search(rf"\b(from|about|around|approx|approximately|starting(?: at)?|roughly)\s+{re.escape(money(price))}(?!,?\d)"
+                      rf"|{re.escape(money(price))}(?!,?\d){unit}[^A-Za-z0-9$.!?\n]*(each|per|plus|upwards|onwards|and up)\b", text, re.IGNORECASE)
+    if twist:
+        return [f"'{(twist.group(1) or twist.group(2)).lower()}' next to the price changes what the price means: show {shown(pack, price)} as it is"]
     return []
 
 

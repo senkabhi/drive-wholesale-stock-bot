@@ -416,3 +416,70 @@ def test_a_merge_key_with_an_override_and_a_unit_the_rules_ban(bot):
     bot.set_rule("advertise", "price_suffix", "p.w.")
     with pytest.raises(ConfigError, match="plain words"):
         bot.pack
+
+
+# ------------------------------------------------------------------ found by a third independent review
+
+@pytest.mark.parametrize("a,b,same", [
+    ("mitsubishi", "mitsubushi", True), ("toyota", "toyata", True), ("corolla", "corrolla", True), ("cx5", "cx5", True), ("hilux", "hiluxsr5", True),
+    ("3", "mazda3", True), ("rangeroversport", "rangerover", True), ("2019", "2020", True), ("mercedes", "mercedesbenz", True),
+    ("3", "6", False), ("cx5", "cx50", False), ("cx5", "cx3", False), ("a3", "a35", False), ("308", "3008", False), ("1500", "2500", False),
+    ("2010", "2020", False), ("21653", "19612", False), ("corolla", "camry", False), ("mazda2", "mazda3", False)])
+def test_same_name_or_another_item(a, b, same):
+    from stockbot.pipeline import same_name
+    assert same_name(a, b) is same and same_name(b, a) is same
+
+
+def test_a_numeric_model_change_takes_the_old_ads_down(bot):
+    go(bot, "2026-12-21", ["20001,new,2020,Mazda,3,Neo,50000,20000,,12,available,Two keys."])
+    go(bot, "2026-12-22", ["20001,update,2020,Mazda,6,Neo,50000,20000,,12,available,Two keys."], publish=False)
+    assert not live(bot) and flags(bot, "was advertised as")
+
+
+@pytest.mark.parametrize("wants,limit", [
+    ("SUV, repayments under $150 a week", None), ("max $2k deposit, under $30k", 30000), ("don't want anything under $15k", None),
+    ("isn't under $15k", None), ("under $15m", None), ("under $15kms", None), ("not a ute, under $15k", 15000), ("under $15k or under $18k", None)])
+def test_only_a_plain_price_ceiling_is_read_from_the_wants_text(bot, wants, limit):
+    yes = {"match_watchers": lambda d: {"results": [{"watch_id": w["watch_id"], "item_id": i["item_id"], "match": True, "reason": "fits"} for w in d["watchers"] for i in d["items"]]}}
+    feed(bot, "d21", [car(40000)], watch=f'W-1,Amy C.,amy.c@example.com,"{wants}",90000,Y')
+    bot.run("2026-12-21", "d21", overrides=yes)
+    said = " ".join(r for _, r in bot.decisions("W-1 Amy C."))
+    assert (f"is over the ${limit:,} limit" in said) if limit else ("limit" not in said), said
+
+
+def test_the_unit_stays_with_the_price_and_nothing_follows_it(bot):
+    from stockbot import queue_ops, validate
+    bot.set_rule("copy", "banned_patterns", [])
+    bot.set_rule("advertise", "price_suffix", "per week")
+    check = lambda text: validate.check_price_shown(text, pack=bot.pack, price=650)
+    assert check("Unit 4 $650\nPer week. Tidy.") and check("$650 per week per person.") and check("$650 per week each.") and check("From $650 per week.")
+    assert check("$650 per week plus fees") and check("$650 per week and up")
+    assert check("Now $650 per week, bills included. Was $700 per week.") == [] and check("$650 per week.\nEach room has a fan.") == []
+    assert queue_ops.kept_numbers(["$650 per week."], ["$650 per week per person."], 650, unit="per week")
+    bot.set_rule("advertise", "price_suffix", None)
+
+
+def test_price_twists_without_a_unit_and_defect_word_forms(bot):
+    from stockbot import queue_ops, validate
+    check = lambda text: validate.check_price_shown(text, pack=bot.pack, price=20000)
+    assert check("$20,000 each.") and check("From $20,000.") and check("About $20,000")
+    assert check("Now $20,000, down from $20,600. Finance available.") == [] and check("$20,000. Plus, it has two keys.") == []
+    drop = {"vet_facts": lambda d: {"items": [{"id": i["id"], "facts": ["Two keys"], "suspicious": False, "suspicious_reason": ""} for i in d["items"]]}}
+    for n, defect in enumerate(["Warning lights on.", "Need new tyres.", "Salvaged.", "Rusted sills.", "Not running.", "Blown head gasket.", "Two small cracks.", "Won't start."]):
+        b = type(bot)(bot.tmp / f"f{n}")
+        feed(b, "d21", [car(20000).replace("Two keys.", f"Two keys. {defect}")])
+        b.run("2026-12-21", "d21", overrides=drop)
+        assert {r["flags"] for r in b.rows("SELECT flags FROM queue")} == {'["condition_not_in_copy"]'}, defect
+
+
+def test_the_skill_must_name_the_business_itself(bot):
+    path = bot.pack_dir / "rules.yaml"
+    text = path.read_text()
+    for name, ok in [("Drive Wholesale Pty Ltd", True), ("Drive Wholesale", True), ("Gold Coast Caravans", False), ("Drive Wholesale Motorcycles Brisbane", False)]:
+        path.write_text(text.replace("name: Drive Wholesale", f"name: {name}", 1))
+        if ok:
+            assert bot.pack["business"]["name"] == name
+        else:
+            with pytest.raises(ConfigError, match="never mentions"):
+                bot.pack
+    path.write_text(text)

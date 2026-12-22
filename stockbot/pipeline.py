@@ -41,6 +41,33 @@ NEUTRAL_EVENTS = ["update", "updated", "existing", "current", "unchanged", "reli
 NO_COUNT = 10 ** 9  # stands for the photo count where the feed has none: always enough, never printed
 
 
+def one_edit(a: str, b: str) -> bool:
+    """One letter added, dropped, changed or swapped with its neighbour: a spelling fix."""
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        d = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(d) <= 1 or (len(d) == 2 and d[1] == d[0] + 1 and a[d[0]] == b[d[1]] and a[d[1]] == b[d[0]])
+    short, long = sorted((a, b), key=len)
+    i = next((i for i in range(len(short)) if short[i] != long[i]), len(short))
+    return short[i:] == long[i + 1:]
+
+
+def same_name(a: str, b: str) -> bool:
+    """Whether two spellings of one title field (letters and digits only) name the same thing. Digits decide: a "3"
+    is not a "6" and a CX-5 is not a CX-50, while a fuller spelling, a one-letter fix or a year one or two off is a correction."""
+    if a == b:
+        return True
+    if a.isdigit() and b.isdigit():
+        year = lambda v: len(v) == 4 and v[:2] in ("19", "20")
+        return year(a) and year(b) and abs(int(a) - int(b)) <= 2
+    runs = lambda v: re.findall(r"\d+", v)
+    if a in b or b in a:
+        short, long = sorted((a, b), key=len)
+        return all(r in runs(long) for r in runs(short))
+    return not runs(a) and not runs(b) and min(len(a), len(b)) >= 6 and one_edit(a, b)
+
+
 class Run:
     def __init__(self, con, pack: Pack, llm, config: dict, run_id: int, run_date: str):
         self.con, self.pack, self.llm, self.config = con, pack, llm, config
@@ -591,8 +618,7 @@ class Run:
             core = titles[:-1] if len(titles) >= 4 else titles  # with four or more, the last one (a variant, a trim) is corrected often: it does not decide
             squash = lambda d, f: re.sub(r"[^a-z0-9]", "", str(d.get(f) or "").lower())
             before = db.loads(mem["data"], {})
-            other = [f for f in core if squash(before, f) and squash(row, f) and not (squash(before, f).isdigit() and squash(row, f).isdigit())
-                     and squash(before, f) not in squash(row, f) and squash(row, f) not in squash(before, f)]
+            other = [f for f in core if squash(before, f) and squash(row, f) and not same_name(squash(before, f), squash(row, f))]
             if other:  # a make or model that is neither the old one nor a fuller spelling of it: another item under a reused number
                 self.ok_before[item_id] = None  # the old item's price says nothing about this one
                 self.con.execute("UPDATE items SET ok_price=NULL WHERE item_id=?", (item_id,))
@@ -967,8 +993,8 @@ class Run:
             quiet = [c for c in unused if not any(d and d in validate._norm(c) for d in said)]
             if quiet:
                 self.decide(plan["id"], "drop fact", f"description text not used in the copy: {one_line('; '.join(quiet), 160)}")
-            tell = [re.compile(r"(?<![a-z])" + r"[\s-]*".join(re.escape(part) for part in re.split(r"[\s-]+", str(w).lower().strip())) + r"(?![a-z])")
-                    for w in self.pack["feed"].get("disclosure_words", []) if str(w).strip()]  # a word, or a phrase such as "warning light"
+            tell = [re.compile(r"(?<![a-z])" + r"[\s-]*".join(re.escape(part) for part in re.split(r"[\s-]+", str(w).lower().strip())) + r"(?:s|es|d|ed|ing)?(?![a-z])")
+                    for w in self.pack["feed"].get("disclosure_words", []) if str(w).strip()]  # a word, or a phrase such as "warning light"; plurals and tenses count
             owed = [c for c in unused if any(t.search(c.lower()) for t in tell)]
             if owed:
                 plan["flags"].append("condition_not_in_copy")
@@ -995,7 +1021,7 @@ class Run:
         ahead = workers  # only a few items ahead of the one being checked: a run that stops early wastes little
         cap, usage = self.config.get("max_tokens_per_run"), getattr(self.llm, "usage", None)
         if cap and usage is not None and usage.calls:  # near the token cap the look-ahead shrinks to what still fits, down to one at a time
-            each = max(1, usage.total_tokens() // len(usage.calls))
+            each = max(1, max(c["input"] + c["output"] + c["cache_write"] + c["cache_read"] for c in list(usage.calls)))
             waiting = sum(1 for f in self.warm.values() if not f.done())
             ahead = max(1, min(workers, (cap - usage.total_tokens() - waiting * each) // (2 * each)))
         if ahead < 2 and not self.warm:
@@ -1007,13 +1033,14 @@ class Run:
                 self.warmed.add(plan["id"])
                 self.warm[plan["id"]] = self.pool.submit(self.llm.call, "writer", "write_ads", roles.writer_system(self.pack), self.ads_request(plan), roles.ads_schema(self.pack))
 
-    def stop_warm(self) -> None:
-        """No call is left running or waiting once drafting ends, however it ends: what was asked for is finished and counted."""
+    def stop_warm(self, wait: bool = True) -> None:
+        """No call is left waiting once drafting ends, however it ends. Calls already in flight are finished and counted,
+        except after Ctrl-C, which is reported at once."""
         for future in self.warm.values():
             future.cancel()
         self.warm.clear()
         if self.pool is not None:
-            self.pool.shutdown(wait=True, cancel_futures=True)
+            self.pool.shutdown(wait=wait, cancel_futures=True)
             self.pool = None
 
     def ads_request(self, plan: dict) -> dict:
@@ -1287,10 +1314,19 @@ class Run:
                     continue
                 price, ceiling = plan["price"], w["max_price"]
                 # A budget written into the wants text ("hatchback under $15k") counts as much as the max_price column: the lower one wins.
-                said = re.search(r"(?<!not )(?<!nothing )(?<!never )(?<!no )\b(?:under|below|max(?:imum)?|up to|less than|no more than|budget(?: of)?)\s*\$\s*"
-                                 r"(\d{1,3}(?:,\d{3})+|\d+)\s*(k\b|thousand\b)?(?!\d|[.,]\d|\s*(?:k|thousand)\b|\s+\d|\s*[-\u2013]\s*\$?\d|\s*(?:to|and|or)\s*\$)", w["wants"] or "", re.IGNORECASE)
-                if said:  # anything less plain ("$25.000", "$30k-$40k", "not under $15k") is left to the max_price column
-                    stated = int(said.group(1).replace(",", "")) * (1000 if said.group(2) else 1)
+                wants_text = w["wants"] or ""
+                found = set()
+                for said in re.finditer(r"\b(?:under|below|max(?:imum)?|up to|less than|no more than|budget(?: of)?)\s*\$\s*(\d{1,3}(?:,\d{3})+|\d+)\s*(k\b|thousand\b)?"
+                                        r"(?![A-Za-z\d]|[.,]\d|\s*(?:k|thousand)\b|\s+\d|\s*[-\u2013]\s*\$?\d|\s*(?:to|and|or)\s*\$)", wants_text, re.IGNORECASE):
+                    clause = re.split(r"[,.;:()]", wants_text[:said.start()])[-1].lower()  # the words that lead up to it, in the same clause
+                    after = wants_text[said.end():].lower()
+                    if re.search(r"\b(?:not|no|never|nothing|without)\b|n['\u2019]?t\b|\b(?:repayments?|payments?|deposit|instal?ments?)\b", clause):
+                        continue  # "don't want anything under $15k", "repayments under $150": not a ceiling on the price
+                    if re.match(r"\s*(?:(?:a|per|each|every)\s+|/\s*)?(?:week|wk|fortnight|month|mth|day|year|pw|pm|pa)\b|\s*(?:deposit|down|repayments?|payments?|instal?ments?)\b", after):
+                        continue  # "$150 a week", "$2k deposit"
+                    found.add(int(said.group(1).replace(",", "")) * (1000 if said.group(2) else 1))
+                if len(found) == 1:  # anything less plain ("$25.000", "$30k-$40k", "not under $15k", two different figures) is left to the max_price column
+                    stated = found.pop()
                     ceiling = stated if ceiling is None or ceiling < 0 else min(ceiling, stated)
                 if price is None and not rules.get("poa_can_match", False):
                     self.decide(label, "skip", f"{name} fits '{w['wants']}' but has no price to check against the budget")
@@ -1769,7 +1805,7 @@ def execute(*, run_date: str, data_dir: Path, pack: Pack, config: dict, llm_fact
                 run.decide(plan["id"], "defer", "the token cap for one run was reached; this one is drafted in the next run")
             except BaseException as exc:
                 if isinstance(exc, (LLMError, LLMRefusal, sqlite3.Error)) or not isinstance(exc, Exception):
-                    run.stop_warm()  # the run is stopping: nothing more is asked of the model
+                    run.stop_warm(wait=isinstance(exc, Exception))  # the run is stopping: nothing more is asked of the model
                     raise
                 # one odd model answer must not cost the whole run, and it is not counted as failed copy
                 con.execute("ROLLBACK TO item")

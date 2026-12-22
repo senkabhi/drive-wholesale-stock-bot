@@ -105,7 +105,7 @@ def kept_numbers(before: list[str], after: list[str], price: int | None = None, 
             for value in earlier:
                 text = re.sub(rf"\(?\b(?:was|were|previously|down from|reduced from)\s+{re.escape(validate.money(value))}(?!,?\d)\)?", " ", text, flags=re.IGNORECASE)
             return text
-        units = r"(?:\s+" + r"\s+".join(re.escape(word) for word in unit.split()) + r"(?![A-Za-z]))?" if unit.split() else ""  # "per week" belongs to the price
+        units = r"(?:\s+" + r"\s+".join(re.escape(word) for word in unit.split()) + r"(?![A-Za-z]))?+" if unit.split() else ""  # "per week" belongs to the price
         after_it = lambda text: {m.group(1).lower() for m in re.finditer(rf"{re.escape(figure)}(?!,?\d){units}[^A-Za-z0-9$.!?]*([A-Za-z]+)", text, re.IGNORECASE)}
         fresh = (around(plain(new), figure) - around(plain(old), figure) - {""}) | (after_it(plain(new)) - after_it(plain(old)))
         hard = sorted(w for w in fresh if w in PRICE_TWISTS)

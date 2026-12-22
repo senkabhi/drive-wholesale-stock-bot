@@ -11,6 +11,9 @@ files:
   unsubscribe_log: optouts.csv
   replies: inbox.csv
 feed:
+  # A description that mentions one of these must have it in the copy, or the drafts are flagged for a person.
+  disclosure_words: [damage, hail, leak, water ingress, rust, mould, delamination, repairable, write off, written off, salvage, flood,
+                     need, missing, fault, faulty, crack, broken, as is, unregistered]
   max_field_length: 60
   id: unit_id
   event: event

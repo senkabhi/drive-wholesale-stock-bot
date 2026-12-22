@@ -66,7 +66,8 @@ feed:
   # Words that name a defect. Kept narrow on purpose: "lane departure warning" is a feature, so "warning" is not here.
   # An entry may be a phrase: "warning light" is a defect, "lane departure warning" is not.
   disclosure_words: [damage, damaged, hail, accident, crash, crashed, writeoff, write off, written off, repairable,
-                     warning light, engine light, check engine, needs, missing, problem, problems, issue, issues, as is, pending, gearbox problem, salvage, flood, flooded,
+                     warning light, engine light, airbag light, check engine, need, missing, not running, "won't start", wont start, head gasket,
+                     rollback, wound back, wovr, overheat, problem, problems, issue, issues, as is, pending, gearbox problem, salvage, flood, flooded,
                      fault, faulty, defect, defects, crack, cracked, leak, leaks, leaking, rust, rusty, smokes, noise, noisy,
                      encumbered, owing, unregistered, unroadworthy, recall, overheats, slipping, broken,
                      worn, dent, dents, dented, scratch, scratches, scratched,
