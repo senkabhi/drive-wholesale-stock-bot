@@ -1,6 +1,6 @@
 # Run #2: 2026-12-22
 
-Status: completed. Data: `data/day2`. Started 2026-12-22T08:58:46+00:00, finished 2026-12-22T08:59:12+00:00.
+Status: completed. Data: `data/day2`. Started 2026-12-22T09:08:45+00:00, finished 2026-12-22T09:09:13+00:00.
 
 ## Decisions, one line each
 
@@ -11,7 +11,7 @@ Status: completed. Data: `data/day2`. Started 2026-12-22T08:58:46+00:00, finishe
 | 10609 | takedown | sold: 3 live ad(s) taken down in this run |
 | reply 10628 | handoff | to Shane (price negotiation): Offers $14k for the 2017 Mazda CX-3 Maxx DK and asks whether it can be shipped to Perth. |
 | reply W-1 | unsubscribe | Amy C. asked to stop: amy.c@example.com is suppressed for good, no reply is sent |
-| reply W-4 | handoff | to Shane (sold car enquiry): Asks whether the 2021 Range Rover Sport (now sold) is still available and requests a viewing on Saturday. \[stock 10609 is sold\] |
+| reply W-4 | handoff | to Shane (sold car enquiry): Asks whether the 2021 Range Rover Sport (now sold) is still available and requests to view it on Saturday. \[stock 10609 is sold\] |
 | 10636 | advertise | price dropped from $19,980 to $19,480: $500 meets the $500 threshold; 3 drafts queued for approval |
 | 10710 | advertise | new to the feed, available, 20 photos, $33,880; 3 drafts queued for approval |
 | W-1 Amy C. | skip | unsubscribed (reply via email, 2026-12-21T19:10+10:00): permanent, never emailed |
@@ -29,7 +29,7 @@ Status: completed. Data: `data/day2`. Started 2026-12-22T08:58:46+00:00, finishe
   summary: Offers $14k for the 2017 Mazda CX-3 Maxx DK and asks whether it can be shipped to Perth.
   message: "Will you take $14k? I'm in Perth, can you ship it?"
 #5 HAND-OFF to Shane · reply on W-4 via email at 2026-12-22T08:20+10:00 · sold_car_enquiry
-  summary: Asks whether the 2021 Range Rover Sport (now sold) is still available and requests a viewing on Saturday. [stock 10609 is sold]
+  summary: Asks whether the 2021 Range Rover Sport (now sold) is still available and requests to view it on Saturday. [stock 10609 is sold]
   message: "Is the Range Rover still available? Can I see it Saturday?"
 ```
 
@@ -38,58 +38,58 @@ Status: completed. Data: `data/day2`. Started 2026-12-22T08:58:46+00:00, finishe
 ```
 #22 [published] takedown · 10609
   why: 10609 sold: take down the live ads on instagram, marketplace, meta_ad
-  approved by auto: safety rule at 2026-12-22T08:58:46+00:00 (applied in the same run; a take-down only removes ads)
+  approved by auto: safety rule at 2026-12-22T09:08:46+00:00 (applied in the same run; a take-down only removes ads)
   take down: instagram, marketplace, meta_ad
 
 #23 [pending] ad · marketplace · 10636 2023 MG ZST Essence
   why: price dropped from $19,980 to $19,480: $500 meets the $500 threshold
   title (39 chars):
     2023 MG ZST Essence, 47,450 km, $19,480
-  description (290 chars):
-    2023 MG ZST Essence with 47,450 km on the odometer. Price reduced to $19,480, was $19,980. Balance of factory warranty. Panoramic roof. Finance available. Delivery options Australia wide. Message or call Drive Wholesale to book a test drive in Arundel.
+  description (297 chars):
+    2023 MG ZST Essence with 47,450 km on the odometer. Price reduced, was $19,980, now $19,480. Panoramic roof. Balance of factory warranty. Finance available. Australia wide delivery available. Message or call us to book a test drive or an inspection in person.
     
     Drive Wholesale, Arundel. DL 3337856
 
 #24 [pending] ad · instagram · 10636 2023 MG ZST Essence
   why: price dropped from $19,980 to $19,480: $500 meets the $500 threshold
-  caption (319 chars):
-    2023 MG ZST Essence. 47,450 km. Price reduced to $19,480, was $19,980. Balance of factory warranty. Panoramic roof. Finance available. Message or call us to book a test drive at our yard in Arundel, Gold Coast.
+  caption (349 chars):
+    2023 MG ZST Essence. 47,450 km. Price dropped, was $19,980, now $19,480. Panoramic roof and balance of factory warranty. Finance and warranty available. Australia wide delivery available. Message or call us to find out more or book a test drive.
     
     Drive Wholesale, Arundel. DL 3337856
     
-    #mgzst #mgzstessence #mg #goldcoastcars #arundel #goldcoast #usedcars
+    #mgzst #mgzstessence #mg #goldcoastcars #arundel #goldcoast #qld
 
 #25 [pending] ad · meta_ad · 10636 2023 MG ZST Essence
   why: price dropped from $19,980 to $19,480: $500 meets the $500 threshold
   primary_text (110 chars):
-    2023 MG ZST Essence, 47,450 km. Now $19,480, was $19,980. Panoramic roof. Drive Wholesale, Arundel. DL 3337856
-  headline (32 chars):
-    2023 MG ZST Essence now $19,480.
+    2023 MG ZST Essence, 47,450 km. Was $19,980, now $19,480. Panoramic roof. Drive Wholesale, Arundel. DL 3337856
+  headline (33 chars):
+    2023 MG ZST Essence, now $19,480.
 
 #26 [pending] ad · marketplace · 10710 2022 Toyota RAV4 GX
   why: new to the feed, available, 20 photos, $33,880
   title (39 chars):
     2022 Toyota RAV4 GX, 61,000 km, $33,880
-  description (263 chars):
-    2022 Toyota RAV4 GX. New in stock. Two-wheel drive. One owner. 61,000 km on the odometer. Price $33,880. Finance and warranty available. Delivery available Australia wide. Message or call Drive Wholesale to book a test drive.
+  description (297 chars):
+    2022 Toyota RAV4 GX. Two-wheel drive. One owner. 61,000 km on the clock. Price $33,880. New in stock at our Arundel yard. Finance and warranty available. Australia wide delivery available. Message or call Drive Wholesale to book a test drive or find out more.
     
     Drive Wholesale, Arundel. DL 3337856
 
 #27 [pending] ad · instagram · 10710 2022 Toyota RAV4 GX
   why: new to the feed, available, 20 photos, $33,880
-  caption (325 chars):
-    2022 Toyota RAV4 GX, new in stock. Two-wheel drive. One owner. 61,000 km on the odometer. Price $33,880. Finance and warranty available. Delivery available Australia wide. Message or call Drive Wholesale to book a test drive.
+  caption (282 chars):
+    New in stock: 2022 Toyota RAV4 GX. Two-wheel drive, one owner, 61,000 km. Price $33,880. Finance and warranty available. Message or call Drive Wholesale to book a test drive.
     
     Drive Wholesale, Arundel. DL 3337856
     
-    #toyotarav4 #rav4 #toyota #goldcoast #goldcoastcars #arundel
+    #toyotarav4 #rav4 #rav4gx #toyota #goldcoast #goldcoastcars #arundel
 
 #28 [pending] ad · meta_ad · 10710 2022 Toyota RAV4 GX
   why: new to the feed, available, 20 photos, $33,880
-  primary_text (120 chars):
-    2022 Toyota RAV4 GX, one owner, 61,000 km. $33,880. Finance and warranty available. Drive Wholesale, Arundel. DL 3337856
-  headline (34 chars):
-    2022 Toyota RAV4 GX, new in stock.
+  primary_text (119 chars):
+    2022 Toyota RAV4 GX, one owner, 61,000 km. $33,880. Finance available. Message us. Drive Wholesale, Arundel. DL 3337856
+  headline (29 chars):
+    2022 Toyota RAV4 GX, $33,880.
 
 #29 [pending] email · to Eve H. <eve.h@example.com> · about 10710
   why: opted in, not unsubscribed, not contacted before about 10710; one email for this run
@@ -111,7 +111,7 @@ Status: completed. Data: `data/day2`. Started 2026-12-22T08:58:46+00:00, finishe
 
 | Role | Calls | Input | Output | Cache write | Cache read | Cost US$ |
 |---|---|---|---|---|---|---|
-| analyst | 5 | 984 | 578 | 952 | 3841 | 0.0210 |
-| writer | 3 | 790 | 2472 | 0 | 9840 | 0.0546 |
-| reviewer | 3 | 1696 | 327 | 0 | 7365 | 0.0148 |
-| total | 11 | 25468 | 3377 | | | 0.0904 |
+| analyst | 5 | 984 | 576 | 952 | 3841 | 0.0210 |
+| writer | 3 | 790 | 2812 | 0 | 9840 | 0.0614 |
+| reviewer | 3 | 1693 | 54 | 0 | 7365 | 0.0093 |
+| total | 11 | 25465 | 3442 | | | 0.0917 |

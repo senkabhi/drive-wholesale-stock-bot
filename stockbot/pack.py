@@ -131,6 +131,8 @@ def check_shape(rules: dict) -> None:
         for key, value in body.items():
             if key not in shape:
                 close = difflib.get_close_matches(str(key), list(shape), n=1)
+                if (section, key) == ("feed", "disclosure_words"):
+                    raise ConfigError("rules.yaml: feed.disclosure_words is no longer used: the analyst reads each description for defects. Delete the key")
                 raise ConfigError(f"rules.yaml: {section}.{key} is not a rule this bot knows" + (f"; did you mean {section}.{close[0]}?" if close else f" (known: {', '.join(sorted(shape))})"))
             if value is None and (section, key) != ("feed", "photos"):
                 raise ConfigError(f"rules.yaml: {section}.{key} is empty; give it a value or remove the line")

@@ -202,6 +202,9 @@ def connect(path: Path) -> sqlite3.Connection:
         con.execute("ALTER TABLE items ADD COLUMN retry INTEGER NOT NULL DEFAULT 0")  # runs in which this car's copy failed the checks
     if "owed" not in columns["items"]:
         con.execute("ALTER TABLE items ADD COLUMN owed INTEGER NOT NULL DEFAULT 0")  # decided to advertise, drafts not queued yet
+    if "condition" not in columns["items"]:  # what the analyst said a buyer must be told, and the description it was read from
+        con.execute("ALTER TABLE items ADD COLUMN condition TEXT NOT NULL DEFAULT ''")
+        con.execute("ALTER TABLE items ADD COLUMN condition_of TEXT NOT NULL DEFAULT ''")
     if "ok_price" not in columns["items"]:
         con.execute("ALTER TABLE items ADD COLUMN ok_price INTEGER")  # the last price that was not in doubt: what a suspect drop is measured from
         for item in con.execute("SELECT item_id, price FROM items").fetchall():

@@ -41,13 +41,26 @@ NEUTRAL_EVENTS = ["update", "updated", "existing", "current", "unchanged", "reli
 NO_COUNT = 10 ** 9  # stands for the photo count where the feed has none: always enough, never printed
 
 
+UNCHECKED = "?"  # items.condition when the analyst gave no verdict on the description
+
+
 def limit_in_text(limit, wants: str) -> bool:
     """A price limit the analyst read out of the wants text counts only when that figure is written there: 15000 for
     "$15,000" or "$15k". Anything else the analyst returns is ignored and the max_price column decides alone."""
     if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
         return False
-    figures = {n.replace(",", "") for n in re.findall(r"\d[\d,]*", wants)}
-    return str(limit) in figures or (limit % 1000 == 0 and str(limit // 1000) in figures)
+    top = 0
+    for m in re.finditer(r"(\$\s*)?(?<![\d,.])(\d{1,3}(?:,\d{3})+|\d{1,9})(?![\d,.]\d)\s*(k\b|grand\b|thousand\b)?", wants, re.IGNORECASE):
+        if not (m.group(1) or m.group(3)):
+            continue  # a bare number is a year, a model, a seat count or a distance, never a price
+        before = re.sub(r"no more than", "", re.split(r"[,.;:()]", wants[:m.start()])[-1].lower())  # the same clause, up to the figure
+        after = wants[m.end():].lower()
+        if re.match(r"\s*(?:(?:a|per|each|every)\s+|/\s*)?(?:week|wk|fortnight|month|mth|day|year|pw|pm|pa|km|kms|kilomet)|\s*(?:deposit|down\b|repayments?|payments?|instal?ments?)", after):
+            continue  # "$150 a week", "$2k deposit", "100k km"
+        if re.search(r"\b(?:not|no|never|nothing|without|over|above|least|from)\b|n['\u2019]?t\b|\b(?:repayments?|payments?|deposit|instal?ments?)\b", before) and not re.search(r"[-\u2013]\s*\$?\s*$", wants[:m.start()]):
+            continue  # "nothing under $15k", "from $18k": a floor, not a ceiling (the upper end of a range still counts)
+        top = max(top, int(m.group(2).replace(",", "")) * (1000 if m.group(3) else 1))
+    return top > 0 and limit == top  # the highest money figure the person wrote: "$18k-$25k" is 25,000, never 18,000
 
 
 def one_edit(a: str, b: str) -> bool:
@@ -976,7 +989,13 @@ class Run:
                 answers += validate.as_list(validate.as_dict(self.llm.call("analyst", "vet_facts", roles.vet_system(self.pack), data, roles.VET_SCHEMA)).get("items"))
             except LLMRefusal:  # no vetted facts: ads are then written from the structured fields alone
                 self.decide("descriptions", "note", "the analyst declined to vet some descriptions; those ads use the structured fields only")
-        by_id = {r.get("id"): r for r in answers if isinstance(r, dict) and isinstance(r.get("id"), str)}
+        by_id: dict = {}
+        for r in answers:
+            if isinstance(r, dict) and isinstance(r.get("id"), str):
+                first = by_id.get(r["id"])
+                if first and isinstance(first.get("conditions"), list) and isinstance(r.get("conditions"), list):
+                    r = {**r, "conditions": first["conditions"] + r["conditions"], "suspicious": bool(first.get("suspicious") or r.get("suspicious"))}
+                by_id[r["id"]] = r
         fact_banned = {w.lower() for w in self.pack["feed"].get("fact_banned_words", [])}
         for plan in todo:
             verdict = by_id.get(plan["id"], {})
@@ -1005,10 +1024,24 @@ class Run:
             # A defect or a condition a buyer must be told about is the analyst's reading of the description, not a word list:
             # whenever one is reported, a person reads the drafts before anything is approved.
             told = [t for t in (one_line(validate.model_text(c, keep_newlines=False), 100) for c in validate.as_list(verdict.get("conditions"))[:6]) if t]
+            checked = isinstance(verdict.get("conditions"), list)
+            stamp = hashlib.sha256(plan["safe_description"].encode()).hexdigest()[:16]
+            known = self.item(plan["id"])
+            before = known["condition"] if known and known["condition_of"] == stamp else ""
+            if not told and before and before != UNCHECKED:
+                told = [before]  # the same description was found to hold one in an earlier run: a later "nothing" does not clear it
             if told:
+                said = one_line("; ".join(told), 70)
                 plan["flags"].append("condition_in_description")
-                self.flag(plan["id"], f"{self.title(plan['row'])}: the description mentions a defect or condition (\"{one_line('; '.join(told), 140)}\"): read the drafts and decide what buyers are told before approving")
+                self.flag_once(plan["id"], f"{self.title(plan['row'])}: read the drafts and decide what buyers are told before approving. The analyst reports a defect or condition in the description: \"{said}\"")
                 self.decide(plan["id"], "flag", "the analyst found a defect or condition in the description; drafts carry the flag condition_in_description, so a plain 'approve --all' leaves them out")
+                self.con.execute("UPDATE items SET condition=?, condition_of=? WHERE item_id=?", (said, stamp, plan["id"]))
+            elif not checked:  # a refusal, a missing entry, an answer of the wrong shape: nobody read this description
+                plan["flags"].append("description_not_checked")
+                self.flag_once(plan["id"], f"{self.title(plan['row'])}: the analyst gave no verdict on this description, so nobody checked it for defects: read it and the drafts before approving")
+                self.con.execute("UPDATE items SET condition=?, condition_of=? WHERE item_id=?", (UNCHECKED, stamp, plan["id"]))
+            else:
+                self.con.execute("UPDATE items SET condition='', condition_of=? WHERE item_id=?", (stamp, plan["id"]))
             if verdict.get("suspicious") and "feed_text_suspicious" not in plan["flags"]:
                 plan["flags"].append("feed_text_suspicious")
                 self.flag(plan["id"], f"{self.title(plan['row'])}: the analyst found suspicious text in the description: {one_line(validate.model_text(verdict.get('suspicious_reason'), keep_newlines=False), 120)}")
@@ -1237,7 +1270,8 @@ class Run:
         for item_id in sorted((again | backlog) - {p["id"] for p in plans}):
             item = self.item(item_id)  # the car is still advertised; only its email is owed
             if advertised(item):
-                candidates.append({"id": item_id, "row": db.loads(item["data"], {}), "trigger": "new", "facts": [], "flags": [],
+                held = [] if not item["condition"] else ["description_not_checked"] if item["condition"] == UNCHECKED else ["condition_in_description"]
+                candidates.append({"id": item_id, "row": db.loads(item["data"], {}), "trigger": "new", "facts": [], "flags": held,
                                    "price": int(item["price"]) if (item["price"] or "").isdigit() else None})
         watchers = self.con.execute("SELECT * FROM watchers ORDER BY watch_id").fetchall()
         eligible, first_by_email = [], {}

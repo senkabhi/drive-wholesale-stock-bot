@@ -8,5 +8,5 @@
   summary: Offers $14k for the 2017 Mazda CX-3 Maxx DK and asks whether it can be shipped to Perth.
   message: "Will you take $14k? I'm in Perth, can you ship it?"
 #5 HAND-OFF to Shane · reply on W-4 via email at 2026-12-22T08:20+10:00 · sold_car_enquiry
-  summary: Asks whether the 2021 Range Rover Sport (now sold) is still available and requests a viewing on Saturday. [stock 10609 is sold]
+  summary: Asks whether the 2021 Range Rover Sport (now sold) is still available and requests to view it on Saturday. [stock 10609 is sold]
   message: "Is the Range Rover still available? Can I see it Saturday?"
