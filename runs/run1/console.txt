@@ -1,6 +1,6 @@
 Run #1 for 2026-12-21 completed.
   decisions: {'advertise': 6, 'email': 3, 'flag': 2, 'ignore': 1, 'match': 4, 'merge': 1, 'note': 2, 'skip': 6, 'suppress': 1}
   queued for approval: {'ad': 18, 'email': 3}   take-downs applied: 0   hand-offs and flags: {'flag': 3}
-  Claude: 20 calls, 62632 in / 11739 out tokens, $0.4153
+  Claude: 20 calls, 62523 in / 11226 out tokens, $0.4047
   report: runs/work/reports/run-001-2026-12-21.md
 exit code: 0

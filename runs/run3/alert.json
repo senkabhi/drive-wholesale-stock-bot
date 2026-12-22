@@ -3,7 +3,7 @@
   "kind": "data_file",
   "run_date": "2026-12-22",
   "message": "stock feed file is missing: runs/run3/data_without_feed/stock_feed.csv",
-  "at": "2026-12-22T09:09:14+00:00",
+  "at": "2026-12-22T09:20:41+00:00",
   "exit_code": 2,
   "effect": "run stopped; nothing was drafted or queued (readable opt-outs and take-downs for sold items are still recorded)"
 }

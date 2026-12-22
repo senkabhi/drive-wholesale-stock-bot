@@ -460,7 +460,7 @@ def test_a_condition_the_analyst_reports_holds_the_drafts_for_a_person(bot, cond
 
 
 @pytest.mark.parametrize("wants,answer,limit", [
-    ("Mazda CX-5 under $15k", 15000, 15000), ("Mazda CX-5 under $15,000, low km", 15000, 15000), ("Mazda CX-5 budget $10k-$15k", 15000, 15000),
+    ("Mazda CX-5 under $15k", 15000, 15000), ("Mazda CX-5 under $15,000, low km", 15000, 15000), ("Mazda CX-5 budget $10k-$15k", 15000, None),  # two figures: the column decides
     ("Mazda CX-5", 15000, None),                       # a figure that is not in the text is never taken
     ("Mazda CX-5 under $15k", 1500, None), ("Mazda CX-5 under $15k", "15000", None), ("Mazda CX-5 under $15k", True, None),
     ("Mazda CX-5 under $15k", 0, None), ("Mazda CX-5 under $15k", -15000, None), ("Mazda CX-5 under $15k", None, None),
@@ -527,12 +527,56 @@ def test_an_email_owed_from_an_earlier_run_keeps_the_hold(bot):
 
 
 @pytest.mark.parametrize("wants,answer,ok", [
-    ("under $15k", 15000, True), ("$15,000", 15000, True), ("15k max", 15000, True), ("budget 19 grand", 19000, True), ("$18k-$25k", 25000, True),
-    ("no more than $15k", 15000, True), ("not a ute, under $15k", 15000, True), ("max $2k deposit, under $30k", 30000, True),
-    ("$18k-$25k", 18000, False), ("2020 Mazda CX-5", 2020, False), ("Mazda 3", 3000, False), ("Mazda CX-5", 5000, False), ("7 seats", 7000, False),
-    ("max $2k deposit, under $30k", 2000, False), ("nothing under $15k", 15000, False), ("don't want anything under $15k", 15000, False),
-    ("under 100,000 km", 100000, False), ("under 100k km", 100000, False), ("repayments under $150 a week", 150, False), ("from $18k", 18000, False),
-    ("under $15k", 1500, False), ("under $15k", 15000.0, False), ("under $15k", "15000", False), ("under $15k", True, False), ("under $15k", None, False)])
+    # one money figure, nothing that reads as a floor or as other money: taken
+    ("under $15k", 15000, True), ("$15,000", 15000, True), ("15k max", 15000, True), ("budget 19 grand", 19000, True), ("up to $15k", 15000, True),
+    ("hatchback under $15,000, low km", 15000, True), ("2 bed under $700", 700, True), ("under $15K", 15000, True),
+    # the answer is not the figure in the text
+    ("under $15k", 1500, False), ("under $15k", 20000, False), ("Mazda CX-5", 5000, False), ("2020 Mazda CX-5", 2020, False), ("Mazda 3", 3000, False),
+    ("7 seats", 7000, False), ("under 100,000 km", 100000, False), ("under 100k km", 100000, False), ("under 80k on the clock", 80000, False),
+    # a floor or a negation: never a ceiling
+    ("nothing under $15k", 15000, False), ("don't want anything under $15k", 15000, False), ("from $18k", 18000, False), ("$15k+", 15000, False),
+    ("more than $15k", 15000, False), ("$15k minimum", 15000, False), ("min $15k", 15000, False), ("$15k or more", 15000, False), ("$15k and up", 15000, False),
+    ("starting at $15k", 15000, False), ("upwards of $15k", 15000, False), ("over $15k", 15000, False), ("at least $15k", 15000, False),
+    # other money in the text, or two figures: the column decides alone
+    ("repayments under $150 a week", 150, False), ("max $2k deposit, under $30k", 2000, False), ("max $2k deposit, under $30k", 30000, False),
+    ("$18k-$25k", 18000, False), ("$18k-$25k", 25000, False), ("$15k ideally but can't go over $20k", 15000, False), ("$5k trade-in and not over $15k", 5000, False),
+    ("budget $15k, trade-in worth $20k", 20000, False), ("under $15k, had a $30k quote elsewhere", 30000, False),
+    # honest limits that are left to the column on purpose (safe side)
+    ("no more than $15k", 15000, False), ("not a ute, under $15k", 15000, False), ("under 15000", 15000, False), ("under $15.5k", 15500, False),
+    # answers of the wrong kind
+    ("under $15k", 15000.0, False), ("under $15k", "15000", False), ("under $15k", True, False), ("under $15k", None, False), ("under $15k", 0, False), ("under $15k", -15000, False)])
 def test_which_figure_counts_as_a_price_limit(wants, answer, ok):
     from stockbot.pipeline import limit_in_text
     assert limit_in_text(answer, wants) is ok
+
+
+def test_the_hold_follows_the_description_as_it_is_now(bot):
+    """An email written from memory about a car whose description changed since it was read is not passed clean."""
+    feed(bot, "d21", [car(20000)], watch=AMY)
+    (bot.data / "d21" / "unsubscribe_log.csv").unlink()  # ads drafted, the email waits for a clean log
+    assert bot.run("2026-12-21", "d21") == 0
+    bot.approve_all(); bot.publish()
+    feed(bot, "d22", [car(20000, "update").replace("Two keys.", "Hail damage on the roof.")], watch=AMY)
+    assert bot.run("2026-12-22", "d22") == 0
+    mails = bot.rows("SELECT flags FROM queue WHERE kind='email'")
+    assert mails and all(r["flags"] != "[]" for r in mails)
+
+
+def test_a_hold_survives_punctuation_names_itself_and_ends_cleanly(bot):
+    hail = car(20000).replace("Two keys.", "Hail on the roof.")
+    feed(bot, "d21", [hail])
+    bot.run("2026-12-21", "d21", overrides=vet(["Hail on the roof"]))
+    assert all('the description says: "Hail on the roof"' in r["reason"] for r in bot.rows("SELECT reason FROM queue"))
+    feed(bot, "d22", [hail.replace("Hail on the roof.", "hail on the roof!")])
+    bot.run("2026-12-22", "d22", overrides=vet([]))  # same words, other punctuation: still the description that was found to hold one
+    assert bot.rows("SELECT condition FROM items")[0]["condition"] == "Hail on the roof"
+    feed(bot, "d23", [hail.replace("Hail on the roof.", "Two keys.")])
+    bot.run("2026-12-23", "d23", overrides=vet([]))
+    assert bot.rows("SELECT condition FROM items")[0]["condition"] == "" and not bot.rows("SELECT 1 FROM handoffs WHERE status='open' AND summary LIKE '%defect or condition%'")
+    other = type(bot)(bot.tmp / "q")
+    feed(other, "d21", [hail])
+    other.run("2026-12-21", "d21", overrides=vet(["?"]))  # a condition worded like the "not read" mark is still a condition
+    feed(other, "d22", [hail.replace("20000", "19000", 1).replace(",new,", ",price_change,").replace(",19000,,", ",19000,20000,")])
+    other.run("2026-12-22", "d22", overrides=vet([]))
+    fresh = other.rows("SELECT flags FROM queue WHERE status='pending'")
+    assert fresh and {r["flags"] for r in fresh} == {'["condition_in_description"]'}

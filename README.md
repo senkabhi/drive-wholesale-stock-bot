@@ -18,7 +18,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
-uv run pytest               # 558 tests, no key or network needed
+uv run pytest               # 584 tests, no key or network needed
 scripts/three_runs.sh       # the three hand-back runs, results in runs/
 ```
 
@@ -53,7 +53,7 @@ Exit codes: `0` done, `2` a data file is missing or unreadable (nothing drafted)
 | 2 | Day 2, 2026-12-22, with the changes, the new watcher and the replies | 10609 taken down, 10636 re-advertised at $19,480, 10710 advertised, 1 email, 1 opt-out, 2 hand-offs |
 | 3 | Day 2 again with `stock_feed.csv` removed | exit code 2, an alert file, no model call, memory byte-identical |
 
-The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.42 for Run 1, 11 calls and US$0.09 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
+The saved outputs in `runs/` are from real Claude API calls: 20 calls and US$0.40 for Run 1, 11 calls and US$0.09 for Run 2, none for Run 3. Each run folder holds `console.txt`, `report.md` with every decision and its reason, `queue.txt`, `handoffs.txt` and `outbox.jsonl`; Run 3 holds the console output, the alert and the data folder without the feed. `runs/run_log.jsonl` has counts, tokens and cost per run.
 
 ## How it is built
 
@@ -156,10 +156,10 @@ No role is given tools. Each can only return JSON, which code then checks.
 
 | Area | What happens |
 |---|---|
-| Defects | The analyst reads each description for anything a buyer must be told (damage, a fault, a write-off, money owing, "as is"). When it reports one, every draft for that car, and any email that lists it, carries the flag `condition_in_description`, so a plain `approve --all` leaves it for a person. The finding is remembered with the description: a later run that says "nothing" about the same words does not clear it. No verdict at all (a refusal, a missing answer) is never a clean bill: those drafts carry `description_not_checked`. No word list: on a trap set run with the real model it flagged 7 of 7 defects and none of 5 harmless descriptions ("lane departure warning", "no issues", "rust free"). Text in another language is never turned into a claim |
+| Defects | The analyst reads each description for anything a buyer must be told (damage, a fault, a write-off, money owing, "as is"). When it reports one, every draft for that car, and any email that lists it, carries the flag `condition_in_description`, so a plain `approve --all` leaves it for a person. The finding is remembered with the description's words: a later run that says "nothing" about the same words does not clear it, the queue line names what was found, and the hold ends, with its open flag, once a changed description is read and holds none. No verdict at all (a refusal, a missing answer) is never a clean bill: those drafts carry `description_not_checked`. No word list: on a trap set run with the real model it flagged 7 of 7 defects and none of 5 harmless descriptions ("lane departure warning", "no issues", "rust free"). Text in another language is never turned into a claim |
 | Opt-outs | An opt-out behind the 200-reply cap still counts in that run. Stop wording past the cut of a very long message holds the address. An opt-out follows the watch id to a new address. A stop request in another language, or mixed with a question, holds the address for Shane instead of guessing. An empty unsubscribe log stops the run |
 | Consent | Two rows for one watch id that disagree on opt-in: nobody is emailed. Watch ids that differ only by case are two people. A name holding markup or a link is never greeted |
-| Budgets | A top price in the wants text ("hatchback under $15k", "$18k-$25k") is read by the analyst; code takes it only when it is the highest money figure the person wrote, and the lower of it and `max_price` wins. A year, a model number, a distance, a repayment, a deposit or a floor ("nothing under $15k") is never a limit |
+| Budgets | A top price in the wants text ("hatchback under $15k") is read by the analyst; code takes it only when the text holds exactly one money figure, the answer is that figure, and nothing in the text reads as a floor, a negation or other money (a deposit, a repayment, a trade-in). Then the lower of it and `max_price` wins. Anything less plain ("$18k-$25k", "not over $15k") is left to the `max_price` column: a missed limit only leaves the column in charge, a wrong low one would drop a customer |
 | Feed conflicts | When two rows disagree, the one that takes the car off sale wins. A row too broken to read that says "sold" still takes the ads down. An event the rules do not list is flagged, not ignored. A stock number reused for a different car takes the old ads down and drafts the new car. The same car under a second number is flagged |
 | Prices | A price outside `advertise.min_price` to `max_price` ($1 or $99,999,999) is never advertised. `16,88` is not read as $1,688. A price rise, or price on application becoming a price, on a live ad queues corrected drafts; the live ads stay up until those are approved. A rise too large to believe is flagged and nothing is drafted at it |
 | Car names | "Like New", "5yr Wty", "Hurry Last One", "RWC Rego" or a spelled-out phone number in a make, model or variant: flagged, not advertised |

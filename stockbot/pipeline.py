@@ -44,23 +44,27 @@ NO_COUNT = 10 ** 9  # stands for the photo count where the feed has none: always
 UNCHECKED = "?"  # items.condition when the analyst gave no verdict on the description
 
 
+NOT_A_CEILING = re.compile(  # a floor, a negation, or money that is not the price of the item: the max_price column decides alone
+    r"\b(?:not|no|never|nothing|without|min|minimum|least|over|above|more|up|upwards|starting|from|plus|week|weekly|wk|pw|fortnight|month|monthly|mth|pm|"
+    r"deposit|down|repayments?|payments?|instal?ments?|trade|quoted?)\b|n['\u2019]t\b|\+", re.IGNORECASE)
+
+
 def limit_in_text(limit, wants: str) -> bool:
-    """A price limit the analyst read out of the wants text counts only when that figure is written there: 15000 for
-    "$15,000" or "$15k". Anything else the analyst returns is ignored and the max_price column decides alone."""
+    """A price limit the analyst read out of the wants text counts only when all three hold: the text holds exactly one
+    money figure ("$15,000", "$15k", "19 grand"), the answer is that figure, and nothing in the text speaks of a floor,
+    a negation or other money (a deposit, a repayment, a trade-in). Otherwise the max_price column decides alone: a
+    limit that is too low would drop a customer without a trace, one that is missed only leaves the column in charge."""
     if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
         return False
-    top = 0
-    for m in re.finditer(r"(\$\s*)?(?<![\d,.])(\d{1,3}(?:,\d{3})+|\d{1,9})(?![\d,.]\d)\s*(k\b|grand\b|thousand\b)?", wants, re.IGNORECASE):
-        if not (m.group(1) or m.group(3)):
-            continue  # a bare number is a year, a model, a seat count or a distance, never a price
-        before = re.sub(r"no more than", "", re.split(r"[,.;:()]", wants[:m.start()])[-1].lower())  # the same clause, up to the figure
-        after = wants[m.end():].lower()
-        if re.match(r"\s*(?:(?:a|per|each|every)\s+|/\s*)?(?:week|wk|fortnight|month|mth|day|year|pw|pm|pa|km|kms|kilomet)|\s*(?:deposit|down\b|repayments?|payments?|instal?ments?)", after):
-            continue  # "$150 a week", "$2k deposit", "100k km"
-        if re.search(r"\b(?:not|no|never|nothing|without|over|above|least|from)\b|n['\u2019]?t\b|\b(?:repayments?|payments?|deposit|instal?ments?)\b", before) and not re.search(r"[-\u2013]\s*\$?\s*$", wants[:m.start()]):
-            continue  # "nothing under $15k", "from $18k": a floor, not a ceiling (the upper end of a range still counts)
-        top = max(top, int(m.group(2).replace(",", "")) * (1000 if m.group(3) else 1))
-    return top > 0 and limit == top  # the highest money figure the person wrote: "$18k-$25k" is 25,000, never 18,000
+    money_figures = [int(m.group(2).replace(",", "")) * (1000 if m.group(3) else 1)
+                     for m in re.finditer(r"(\$\s*)?(?<![\d,.])(\d{1,3}(?:,\d{3})+|\d{1,9})(?![\d,.]*\d)\s*(k\b|grand\b|thousand\b)?(?!\s*(?:km|kms|kilomet|on the clock))", wants, re.IGNORECASE)
+                     if m.group(1) or m.group(3)]  # a bare number is a year, a model or a seat count, never a price
+    return money_figures == [limit] and not NOT_A_CEILING.search(re.sub(r"\bup to\b", "", wants, flags=re.IGNORECASE))
+
+
+def describe_stamp(safe_description: str) -> str:
+    """Names a description by its words alone, so a changed full stop or capital letter is still the same description."""
+    return hashlib.sha256(" ".join(re.findall(r"[a-z0-9]+", safe_description.lower())).encode()).hexdigest()[:16]
 
 
 def one_edit(a: str, b: str) -> bool:
@@ -979,6 +983,8 @@ class Run:
                 self.decide(plan["id"], "ignore", "instruction-like text in the description treated as data and ignored; price and claims come from the feed fields only")
             if safe:
                 todo.append(plan)
+            else:  # nothing to read: what was known about an earlier description no longer applies
+                self.con.execute("UPDATE items SET condition='', condition_of=? WHERE item_id=?", (describe_stamp(""), plan["id"]))
         if not todo:
             return
         size = max(1, self.pack["advertise"].get("vet_items_per_call", 10))  # a large feed is vetted in several calls
@@ -993,8 +999,9 @@ class Run:
         for r in answers:
             if isinstance(r, dict) and isinstance(r.get("id"), str):
                 first = by_id.get(r["id"])
-                if first and isinstance(first.get("conditions"), list) and isinstance(r.get("conditions"), list):
-                    r = {**r, "conditions": first["conditions"] + r["conditions"], "suspicious": bool(first.get("suspicious") or r.get("suspicious"))}
+                if first and (isinstance(first.get("conditions"), list) or isinstance(r.get("conditions"), list)):
+                    r = {**r, "conditions": validate.as_list(first.get("conditions")) + validate.as_list(r.get("conditions")),
+                         "suspicious": bool(first.get("suspicious") or r.get("suspicious"))}
                 by_id[r["id"]] = r
         fact_banned = {w.lower() for w in self.pack["feed"].get("fact_banned_words", [])}
         for plan in todo:
@@ -1025,23 +1032,27 @@ class Run:
             # whenever one is reported, a person reads the drafts before anything is approved.
             told = [t for t in (one_line(validate.model_text(c, keep_newlines=False), 100) for c in validate.as_list(verdict.get("conditions"))[:6]) if t]
             checked = isinstance(verdict.get("conditions"), list)
-            stamp = hashlib.sha256(plan["safe_description"].encode()).hexdigest()[:16]
+            stamp = describe_stamp(plan["safe_description"])
             known = self.item(plan["id"])
             before = known["condition"] if known and known["condition_of"] == stamp else ""
             if not told and before and before != UNCHECKED:
                 told = [before]  # the same description was found to hold one in an earlier run: a later "nothing" does not clear it
             if told:
                 said = one_line("; ".join(told), 70)
+                said = "unspecified" if said == UNCHECKED else said
+                plan["condition"] = said
                 plan["flags"].append("condition_in_description")
                 self.flag_once(plan["id"], f"{self.title(plan['row'])}: read the drafts and decide what buyers are told before approving. The analyst reports a defect or condition in the description: \"{said}\"")
                 self.decide(plan["id"], "flag", "the analyst found a defect or condition in the description; drafts carry the flag condition_in_description, so a plain 'approve --all' leaves them out")
                 self.con.execute("UPDATE items SET condition=?, condition_of=? WHERE item_id=?", (said, stamp, plan["id"]))
             elif not checked:  # a refusal, a missing entry, an answer of the wrong shape: nobody read this description
                 plan["flags"].append("description_not_checked")
-                self.flag_once(plan["id"], f"{self.title(plan['row'])}: the analyst gave no verdict on this description, so nobody checked it for defects: read it and the drafts before approving")
+                self.flag_once(plan["id"], f"{self.title(plan['row'])}: the analyst gave no verdict on this description (\"{one_line(plan['safe_description'], 60)}\"), so nobody checked it for defects: read it and the drafts before approving")
                 self.con.execute("UPDATE items SET condition=?, condition_of=? WHERE item_id=?", (UNCHECKED, stamp, plan["id"]))
-            else:
+            else:  # read, and nothing to tell: an earlier hold on this item is over, and its open flag with it
                 self.con.execute("UPDATE items SET condition='', condition_of=? WHERE item_id=?", (stamp, plan["id"]))
+                self.con.execute("UPDATE handoffs SET status='closed: the description was read and holds no condition (' || status || ')' WHERE kind='flag' AND ref=? "
+                                 "AND status='open' AND (summary LIKE '%nobody checked it for defects%' OR summary LIKE '%reports a defect or condition in the description%')", (plan["id"],))
             if verdict.get("suspicious") and "feed_text_suspicious" not in plan["flags"]:
                 plan["flags"].append("feed_text_suspicious")
                 self.flag(plan["id"], f"{self.title(plan['row'])}: the analyst found suspicious text in the description: {one_line(validate.model_text(verdict.get('suspicious_reason'), keep_newlines=False), 120)}")
@@ -1177,6 +1188,8 @@ class Run:
             return False
 
         flags, reason = list(plan["flags"]), plan["reason"]
+        if plan.get("condition"):  # the queue names what was found, so the hold explains itself
+            reason = one_line(f"{reason}; the description says: \"{plan['condition']}\"", 300)
         if unverified:
             words = one_line(", ".join(dict.fromkeys(w.strip() for p in unverified for w in p.rsplit(": ", 1)[-1].split(","))), 150)
             flags.append("unverified_wording")
@@ -1270,7 +1283,13 @@ class Run:
         for item_id in sorted((again | backlog) - {p["id"] for p in plans}):
             item = self.item(item_id)  # the car is still advertised; only its email is owed
             if advertised(item):
-                held = [] if not item["condition"] else ["description_not_checked"] if item["condition"] == UNCHECKED else ["condition_in_description"]
+                safe_now = validate.clean_description(db.loads(item["data"], {}).get(self.pack["feed"]["description"], ""), self.pack)[0]
+                if not safe_now:
+                    held = []
+                elif item["condition_of"] != describe_stamp(safe_now) or item["condition"] == UNCHECKED:
+                    held = ["description_not_checked"]  # the description changed since it was last read, or was never read
+                else:
+                    held = ["condition_in_description"] if item["condition"] else []
                 candidates.append({"id": item_id, "row": db.loads(item["data"], {}), "trigger": "new", "facts": [], "flags": held,
                                    "price": int(item["price"]) if (item["price"] or "").isdigit() else None})
         watchers = self.con.execute("SELECT * FROM watchers ORDER BY watch_id").fetchall()
