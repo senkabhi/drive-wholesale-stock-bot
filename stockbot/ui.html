@@ -143,9 +143,12 @@ input::placeholder { color: var(--ink-3); }
 .item { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 10px; overflow: hidden; box-shadow: 0 1px 2px rgba(16, 24, 40, .05); transition: border-color .15s ease, box-shadow .15s ease; }
 .item:hover { border-color: var(--line-2); }
 .item.open { border-color: var(--blue-line); box-shadow: 0 14px 36px rgba(16, 24, 40, .10); }
-.item-head { display: flex; align-items: center; gap: 12px; padding: 6px 20px 6px 6px; }
+.item-head { position: relative; display: flex; align-items: center; gap: 12px; padding: 6px 20px 6px 6px; transition: background .15s ease; }
+.item-head:hover { background: var(--paper); }
+/* The whole header row opens the item, not only the text part of it */
+.toggle::after { content: ""; position: absolute; inset: 0; }
+.item-head > .btn { position: relative; z-index: 1; }
 .toggle { flex: 1; min-width: 0; text-align: left; border: 0; background: none; cursor: pointer; padding: 15px 16px; border-radius: 10px; display: flex; align-items: center; gap: 14px; }
-.toggle:hover { background: var(--paper); }
 .toggle::before { content: ""; flex: none; width: 7px; height: 7px; border-right: 1.5px solid var(--ink-3); border-bottom: 1.5px solid var(--ink-3); transform: rotate(-45deg); transition: transform .15s ease; }
 .item.open .toggle::before { transform: rotate(45deg); }
 .toggle b { display: block; font-size: 15.5px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
