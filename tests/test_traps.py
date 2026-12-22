@@ -550,24 +550,25 @@ def test_a_found_defect_is_remembered_with_its_words(bot):
     assert fresh and {r["flags"] for r in fresh} == {'["condition_in_description"]'}
 
 
-def test_a_defect_found_by_an_earlier_version_survives_the_upgrade(bot):
-    import sqlite3
-    hail = car(20000).replace("Two keys.", "Hail on the roof.")
+@pytest.mark.parametrize("text", ["Hail on the roof.", "Hail on the roof. Coup\u00e9 styling."])
+def test_a_defect_found_by_an_earlier_version_survives_the_upgrade(bot, text):
+    hail = car(20000).replace("Two keys.", text)
     drop = lambda row, to, was: row.replace(f",{was},,", f",{to},{was},").replace(",new,", ",price_change,")
     feed(bot, "d21", [hail])
     bot.run("2026-12-21", "d21", overrides=vet(["Hail on the roof"]))
     bot.approve_all(); bot.publish()
-    raw = sqlite3.connect(bot.db_path)  # as a memory file from before the history table
-    raw.execute("DROP TABLE item_conditions"); raw.execute("DROP TABLE condition_flags"); raw.commit(); raw.close()
-    assert bot.rows("SELECT said FROM item_conditions")[0]["said"] == "Hail on the roof"  # carried over on open
-    feed(bot, "d22", [drop(hail, 19000, 20000).replace("Hail on the roof.", "Two keys.")])
-    bot.run("2026-12-22", "d22", overrides=vet([]))                                 # other words, read clean: clean
-    assert {r["flags"] for r in bot.rows("SELECT flags FROM queue WHERE status='pending'")} == {"[]"}
-    bot.approve_all(); bot.publish()
-    feed(bot, "d23", [drop(hail, 18000, 19000)])
-    bot.run("2026-12-23", "d23", overrides=vet([]))                                 # the old words again: held
+    con = bot.con  # as a memory file an earlier version left: no history, another stamp format, the tables there but empty
+    con.execute("DELETE FROM item_conditions"); con.execute("DELETE FROM condition_flags"); con.execute("DELETE FROM meta WHERE key='conditions_carried'")
+    con.execute("UPDATE items SET condition_of='an older stamp'"); con.commit()
+    feed(bot, "d22", [drop(hail, 19000, 20000)])
+    bot.run("2026-12-22", "d22", overrides=vet([]))                                 # the same words, the analyst silent: held
     fresh = bot.rows("SELECT flags FROM queue WHERE status='pending'")
     assert fresh and {r["flags"] for r in fresh} == {'["condition_in_description"]'}
+    queue_ops.decide(bot.con, queue_ops.pending_ids(bot.con, include_flagged=True), "approved", "tester"); bot.publish()
+    feed(bot, "d23", [drop(hail, 18000, 19000).replace(text, "Two keys.")])
+    bot.run("2026-12-23", "d23", overrides=vet([]))                                 # other words, read clean: clean, and the old flag closes
+    assert {r["flags"] for r in bot.rows("SELECT flags FROM queue WHERE status='pending'")} == {"[]"}
+    assert not bot.rows("SELECT 1 FROM handoffs WHERE status='open' AND summary LIKE '%defect or condition%'")
 
 
 @pytest.mark.parametrize("variant", ["Hail_on the roof.", "HAIL  on the roof!", "Hail on the roo\ufb00."])

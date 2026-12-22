@@ -30,7 +30,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
-uv run pytest               # 535 tests, no key or network needed
+uv run pytest               # 536 tests, no key or network needed
 scripts/three_runs.sh       # the three hand-back runs, results in runs/
 ```
 

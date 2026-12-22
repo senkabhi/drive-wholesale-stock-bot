@@ -202,9 +202,6 @@ def connect(path: Path) -> sqlite3.Connection:
     for table, sql in LATER_TABLES.items():  # the same for tables added later, which hold nothing that cannot be found again
         if table not in tables:
             con.execute(sql)
-    if "item_conditions" not in tables and "condition" in columns["items"]:  # a file from before the history: what it knew is carried over
-        con.execute("INSERT OR IGNORE INTO item_conditions(item_id, stamp, said) SELECT item_id, condition_of, condition FROM items "
-                    "WHERE condition NOT IN ('', '?') AND condition_of <> ''")
     if "message_from" not in columns["handoffs"]:
         con.execute("ALTER TABLE handoffs ADD COLUMN message_from TEXT")  # the watcher address behind a reply, when known
     if "retry" not in columns["items"]:

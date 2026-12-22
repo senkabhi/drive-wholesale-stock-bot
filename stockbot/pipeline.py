@@ -261,6 +261,22 @@ class Run:
         self.con.execute("INSERT OR IGNORE INTO condition_flags(handoff_id) SELECT id FROM handoffs WHERE kind='flag' AND ref=? AND summary=? AND status='open'",
                          (ref, one_line(summary)))
 
+    def carry_conditions(self) -> None:
+        """One time per memory file, before today's feed is read: a defect an earlier version found is entered into the
+        history under the stamp of the description it was found in (the one memory still holds), whatever stamp format
+        that version used, and its open flag is noted as the description check's own."""
+        if self.con.execute("SELECT 1 FROM meta WHERE key='conditions_carried'").fetchone():
+            return
+        field = self.pack["feed"]["description"]
+        for item in self.con.execute("SELECT item_id, data, condition FROM items WHERE condition NOT IN ('', ?)", (UNCHECKED,)).fetchall():
+            safe = validate.clean_description(db.loads(item["data"], {}).get(field, ""), self.pack)[0]
+            if safe:
+                self.con.execute("INSERT OR IGNORE INTO item_conditions(item_id, stamp, said) VALUES (?,?,?)", (item["item_id"], describe_stamp(safe), item["condition"]))
+        self.con.execute("INSERT OR IGNORE INTO condition_flags(handoff_id) SELECT id FROM handoffs WHERE kind='flag' AND status='open' AND ("
+                         "summary LIKE '%: read the drafts and decide what buyers are told before approving. The analyst reports a defect or condition in the description: \"%' "
+                         "OR summary LIKE '%: the analyst gave no verdict on this description (\"%so nobody checked it for defects: read it and the drafts before approving')")
+        self.con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('conditions_carried', '1')")
+
     def present(self, item_id: str) -> bool:
         """The item has live ads or ad drafts waiting for a decision."""
         return bool(self.con.execute("SELECT 1 FROM ads WHERE item_id=? AND status='live'", (item_id,)).fetchone()
@@ -1831,6 +1847,7 @@ def execute(*, run_date: str, data_dir: Path, pack: Pack, config: dict, llm_fact
             run.decide("data", "note", f"no {files['replies']} in this run: no replies to handle")
         run.load_suppression(unsub_rows)
         run.load_watchers(watch_rows)
+        run.carry_conditions()                    # once per memory file: defects an earlier version found are put into the history
         run.recheck_drafts()                      # drafts from before a rule change are withdrawn and written again
         plans = run.process_feed(feed_rows)      # rules in code; take-downs happen here
         run.process_replies(reply_rows)           # opt-outs land before any email is drafted
