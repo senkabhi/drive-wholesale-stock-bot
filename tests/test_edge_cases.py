@@ -417,7 +417,7 @@ def test_emails_are_for_new_cars_only_and_never_repeat(bot):
     assert len(bot.rows("SELECT * FROM queue WHERE kind='email'")) == 1 and len(bot.rows("SELECT * FROM contacts")) == 1
 
 
-# ------------------------------------------------------------------ findings from the adversarial reviews
+# ------------------------------------------------------------------ stock numbers, retries and the gate
 
 def test_car_that_stops_qualifying_loses_its_waiting_drafts(bot):
     go(bot, "2026-12-21", [car(20000)], publish=False, watch="A-1,Ann,ann@example.com,Mazda CX-5,25000,Y")
@@ -603,7 +603,7 @@ def test_data_cannot_close_the_data_tag():
     assert '.replace("<", "\\\\u003c")' in inspect.getsource(llm)
 
 
-# ------------------------------------------------------------------ third review
+# ------------------------------------------------------------------ wording checks, price drops and the outbox
 
 @pytest.mark.parametrize("text", [
     "One owner. Full service history. Never damaged. Leather seats, sunroof, tow bar.",
@@ -889,7 +889,7 @@ def test_wrong_dates_and_files_end_with_a_message(bot, tmp_path):
     assert cli.main(["--state", str(tmp_path), "--out", str(bot.out), "status"]) == 3
 
 
-# ------------------------------------------------------------------ round 4
+# ------------------------------------------------------------------ plain-word claims, owed cars and memory guards
 
 def clean_ads(bot):
     return [q for q in bot.rows("SELECT * FROM queue WHERE kind='ad' AND status='pending'") if q["flags"] in ("[]", "", None)]
@@ -1152,7 +1152,7 @@ def test_long_watch_list_is_matched_in_several_calls(bot):
     assert seen == [2, 2, 1] and [r["kind"] for r in bot.outbox()].count("email") == 5
 
 
-# ------------------------------------------------------------------ round 5
+# ------------------------------------------------------------------ feed corrections, opt-outs and stopped runs
 
 def test_feed_correction_without_a_price_change_rewrites_pending_drafts(bot):
     go(bot, "2026-12-21", [car(20000).replace("Two keys.", "One owner.")], publish=False)
@@ -1334,7 +1334,7 @@ def test_status_text_never_reaches_a_reason_line(bot):
     assert "0400" not in "".join(q["reason"] for q in bot.rows("SELECT * FROM queue"))
 
 
-# ------------------------------------------------------------------ round 6
+# ------------------------------------------------------------------ prices on hold and stopped days
 
 WATCH3 = "A-1,Ann,ann@example.com,Mazda CX-5,25000,Y\nB-1,Bob,bob@example.com,Mazda CX-5,25000,Y\nC-1,Cy,cy@example.com,Mazda CX-5,25000,Y"
 
@@ -1456,7 +1456,7 @@ def test_sold_car_with_only_approved_drafts_is_closed_by_a_stopped_run(bot):
     assert not bot.outbox() or all(r["kind"] != "ad" for r in bot.outbox())
 
 
-# ------------------------------------------------------------------ round 7
+# ------------------------------------------------------------------ corrected typos and negated facts
 
 def resolve_typo(bot):
     bot.con.execute("UPDATE handoffs SET status='resolved by Shane' WHERE status='open' AND summary LIKE '%unusually large%'")
@@ -1563,7 +1563,7 @@ def test_km_wording_without_the_unit_passes_the_number_check(bot, text):
     assert bot.rows("SELECT 1 FROM queue WHERE kind='ad'")
 
 
-# ------------------------------------------------------------------ round 8
+# ------------------------------------------------------------------ typo prices and what an acceptance covers
 
 def typo_flags(bot, status="open"):
     return [h["summary"][:42] for h in bot.rows("SELECT * FROM handoffs WHERE summary LIKE '%unusually large%' AND status LIKE ?", status + "%")]
@@ -1645,7 +1645,7 @@ def test_finance_only_in_the_exact_phrases_the_skill_allows(bot, text, ok):
     assert (len(clean_ads(bot)) == 3) is ok
 
 
-# ------------------------------------------------------------------ round 9
+# ------------------------------------------------------------------ memory upgrades and large drops
 
 def test_memory_file_without_the_newer_columns_is_upgraded_on_open(bot):
     go(bot, "2026-12-21", [row(20000, "new")])
@@ -1736,7 +1736,7 @@ def test_description_that_opens_with_the_car_name_passes_for_a_poa_car(bot):
     assert len(clean_ads(bot)) == 3
 
 
-# ------------------------------------------------------------------ round 10
+# ------------------------------------------------------------------ dealer openers and line breaks
 
 def test_common_dealer_openers_do_not_cost_the_facts_after_them():
     from stockbot.validate import grounded

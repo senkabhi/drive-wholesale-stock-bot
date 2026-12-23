@@ -264,7 +264,7 @@ def test_a_business_with_a_price_unit_and_no_photo_count(bot):
     assert validate.check_price_shown("Was $21,000 per week, now $20,000 PER  WEEK.", pack=bot.pack, price=20000) == []
     assert queue_ops.kept_numbers(["$20,000 per week."], ["$20,000 per week each."], 20000, unit="per week") == ["'each' next to the price changes what the price means"]
 
-# ------------------------------------------------------------------ found by an independent review of this file's round
+# ------------------------------------------------------------------ reused stock numbers and side-by-side calls
 
 def test_a_variant_correction_is_not_a_reused_stock_number(bot):
     go(bot, "2026-12-21", [car(20000)])
@@ -322,7 +322,7 @@ def test_writer_calls_side_by_side_give_the_same_queue(bot, tmp_path):
     assert rows(bot) == rows(other) and len(rows(bot)) == 21
 
 
-# ------------------------------------------------------------------ found by a second independent review
+# ------------------------------------------------------------------ reused numbers, the token cap and broken rows
 
 @pytest.mark.parametrize("row", ["20001,update,2020,Mazda,CX-3,Neo,50000,20000,,12,available,Two keys.", "20001,update,2020,Mazda,MX-5,GT RF,50000,20000,,12,available,Two keys."])
 def test_another_model_of_the_same_make_and_year_is_a_reused_number(bot, row):
@@ -385,7 +385,7 @@ def test_a_merge_key_with_an_override_and_a_unit_the_rules_ban(bot):
         bot.pack
 
 
-# ------------------------------------------------------------------ found by a third independent review
+# ------------------------------------------------------------------ model changes and the price unit
 
 @pytest.mark.parametrize("a,b,same", [
     ("mitsubishi", "mitsubushi", True), ("toyota", "toyata", True), ("corolla", "corrolla", True), ("cx5", "cx5", True), ("hilux", "hiluxsr5", True),

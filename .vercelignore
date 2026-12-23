@@ -1,7 +1,7 @@
 # Only what the hosted demo needs is uploaded. Secrets and working files never are.
 .env
 .env.*
-PLAN.md
+/*.md
 .git
 .venv
 .pytest_cache
