@@ -67,6 +67,12 @@ nav.tabs:empty { display: none; }
 .side .tab .n { min-width: 26px; text-align: center; padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, .08); color: #aab5cd; font-size: 12px; font-weight: 600; }
 .side .tab[aria-current="page"] .n { background: #4361ee; color: #fff; }
 .side .demo { border-top: 1px solid rgba(255, 255, 255, .08); padding-top: 18px; }
+.side .howto { margin: 12px 0 14px; border: 1px solid rgba(255, 255, 255, .1); border-radius: 10px; background: rgba(255, 255, 255, .04); font-size: 13px; color: #aab5cd; }
+.side .howto summary { cursor: pointer; padding: 10px 12px; color: #e6ebf7; font-weight: 600; list-style-position: inside; border-radius: 10px; }
+.side .howto summary:focus-visible { outline: 2px solid #6384ff; outline-offset: 2px; }
+.side .howto ol { margin: 0; padding: 0 12px 4px 30px; display: grid; gap: 6px; line-height: 1.45; }
+.side .howto p { margin: 0; padding: 6px 12px 0; line-height: 1.45; }
+.side .howto p:last-child { padding-bottom: 12px; }
 .side .meter i { display: block; height: 100%; border-radius: 3px; background: #2fae74; transition: width .3s ease; }
 .side .meter i.q0 { width: 0; } .side .meter i.q1 { width: 25%; } .side .meter i.q2 { width: 50%; } .side .meter i.q3 { width: 75%; } .side .meter i.q4 { width: 100%; }
 .side .btn.primary { background: #4361ee; border-color: #4361ee; box-shadow: 0 4px 14px rgba(82, 115, 242, .35); }
@@ -455,8 +461,21 @@ function renderGuide() {
   if (lastConsole) foot.appendChild(button(showOutput || lastFailed ? "Hide run output" : "Show run output", "link muted", () => { showOutput = !(showOutput || lastFailed); lastFailed = false; redrawGuide(); }, "out"));
   if (S || lastConsole) { foot.appendChild(button("Start over", "link muted", () => { if (!guard()) startOver(); }, "over")); }
   const n = done.filter(Boolean).length;
-  box.replaceChildren(add(el("div", "cap"), el("span", "", "Demo"), el("span", "", n + " of 4 done")), add(el("div", "meter"), el("i", "q" + n)), list, foot);
+  const how = el("details", "howto"); how.open = howOpen === null ? !S : howOpen;
+  how.addEventListener("toggle", () => { howOpen = how.open; });
+  const tips = el("ol", "");
+  ["Run Day 1. The bot reads the stock feed and drafts the ads and emails.",
+   "Open a row to read the copy. Approve, edit or reject it. Drafts marked Read first need a look.",
+   "Publish. Approved items go to the outbox, shown under Published. Nothing is sent anywhere.",
+   "Run Day 2. A car sold, a price dropped and three people replied. See For Shane and Decisions.",
+   "Run with no feed. The run stops with an alert and changes nothing.",
+  ].forEach(t => tips.appendChild(el("li", "", t)));
+  add(how, el("summary", "", "How to use this demo"), tips,
+    el("p", "", "Runs use an offline stand-in for Claude. For the real model, choose Use real Claude and enter the access code."),
+    el("p", "", "The demo lives in this browser only. Start over resets it."));
+  box.replaceChildren(add(el("div", "cap"), el("span", "", "Demo"), el("span", "", n + " of 4 done")), add(el("div", "meter"), el("i", "q" + n)), how, list, foot);
 }
+let howOpen = null;  // null: open until the first run, then closed; after that, as the visitor left it
 function startOver() {
   gen++; api.bundle = ""; busy = false; running = "";
   noFeedDone = false; stopEditing(); dropLocal(KEY); dropLocal(NOFEED); S = null; lastConsole = ""; lastFailed = false; showOutput = false; skipApprove = false;
