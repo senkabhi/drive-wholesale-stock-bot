@@ -71,6 +71,9 @@ nav.tabs:empty { display: none; }
 .side .howlink::after { content: "\2192"; float: right; color: #8f9bb8; }
 .side .howlink:hover, .side .howlink[aria-current="page"] { background: rgba(99, 132, 255, .16); }
 .side .howlink:focus-visible { outline: 2px solid #6384ff; outline-offset: 2px; }
+.lock p.go { display: flex; gap: 10px; justify-content: center; align-items: center; flex-wrap: wrap; }
+.lock input { width: 240px; }
+.lock-bad { color: var(--bad); margin-top: 12px !important; }
 .how { margin-top: 20px; max-width: 720px; }
 .how-lead { color: var(--ink-2); font-size: 15.5px; margin-bottom: 20px; }
 .how-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
@@ -315,7 +318,7 @@ let DEMO = { real_ready: false, real_runs_left: 0, business: "" }, lastConsole =
 let S = null, tab = "queue", decidedView = false, runId = null, showHandled = false, busy = false;
 const openItems = new Set(), chanSel = {};
 let editing = null, editValues = {}, editError = "", lastEdited = null, rejecting = null, rejectNote = "", focusField = "", listMode = "pending";
-const NOFEED = KEY + "-nofeed";
+const NOFEED = KEY + "-nofeed", PASS = KEY + "-pass";
 let gen = 0, storageOk = true, noFeedDone = false;
 const STALE = { stale: true };  // thrown for an answer that arrives after Start over: whoever asked just stops
 function readLocal(key) { try { return localStorage.getItem(key) || ""; } catch (e) { storageOk = false; return ""; } }
@@ -347,13 +350,14 @@ function toast(message, bad) {
 }
 async function api(path, body) {
   if (HOSTED) {  // memory lives in this browser, signed by the server; every call carries it and stores what comes back
-    const mine = gen, payload = Object.assign({ action: path.replace("/api/", ""), bundle: api.bundle || readLocal(KEY) }, body || {});
+    const mine = gen, payload = Object.assign({ action: path.replace("/api/", ""), bundle: api.bundle || readLocal(KEY), code: codeValue || readLocal(PASS) }, body || {});
     let data;
     try {
       const response = await fetch("/api/index", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       data = await response.json();
     } catch (e) { if (mine !== gen) throw STALE; throw e; }
     if (mine !== gen) throw STALE;  // an answer from before Start over must not bring the old demo back
+    if (data.locked) { const tried = Boolean(payload.code); codeValue = ""; dropLocal(PASS); busy = false; running = ""; showLock(tried ? data.message : ""); throw STALE; }
     if (data.bundle) { api.bundle = data.bundle; keepLocal(KEY, data.bundle); }
     if (data.drop_state) { api.bundle = ""; noFeedDone = false; dropLocal(KEY); dropLocal(NOFEED); skipApprove = false; lastConsole = ""; lastFailed = false; }
     if (data.demo) DEMO = data.demo;
@@ -409,6 +413,19 @@ function showProblem(message) {
   document.getElementById("title").textContent = "Something is in the way";
   document.getElementById("view").replaceChildren(add(el("div", "empty"), el("p", "", message)));
 }
+function showLock(message) {
+  clearChrome(); document.getElementById("demo").hidden = true; document.getElementById("output").hidden = true;
+  document.getElementById("title").textContent = "This demo needs a password";
+  const field = el("input", "", null, { type: "password", id: "pass", "aria-label": "Password", placeholder: "Password", autocomplete: "current-password", maxlength: "100" });
+  const go = button("Open the demo", "btn primary", () => {
+    if (!field.value) { field.focus(); return; }
+    codeValue = field.value; keepLocal(PASS, codeValue); go.disabled = true; go.textContent = "Checking..."; load();
+  }, "unlock");
+  field.addEventListener("keydown", e => { if (e.key === "Enter") go.click(); });
+  const box = add(el("div", "empty lock"), el("p", "", "Enter the password you were sent with the link."), add(el("p", "go"), field, go));
+  if (message) box.appendChild(el("p", "lock-bad", message, { role: "alert" }));
+  document.getElementById("view").replaceChildren(box); field.focus();
+}
 function showStart() {
   clearChrome(); redrawGuide();
   document.getElementById("biz").textContent = DEMO.business || "Approval desk"; mark(DEMO.business || "Approval desk");
@@ -459,12 +476,10 @@ function renderGuide() {
   }
   if (at !== 1 && (at !== -1 || S.blocked)) {
     if (engine === "real") {
-      const code = el("input", "", null, { type: "password", id: "code", placeholder: "Access code", "aria-label": "Access code for real Claude runs", autocomplete: "off", maxlength: "100" });
-      code.value = codeValue; code.addEventListener("input", () => { codeValue = code.value; });
-      add(foot, el("span", "", "Model: real Claude, about 90 seconds a run."), code, button("Use the offline model", "link", () => { engine = "offline"; redrawGuide(); }, "engine"));
+      add(foot, el("span", "", "Model: real Claude, about 90 seconds a run."), button("Use the offline model", "link", () => { engine = "offline"; redrawGuide(); }, "engine"));
     } else {
       foot.appendChild(el("span", "", "Model: offline stand-in, free and instant."));
-      if (DEMO.real_ready) foot.appendChild(button("Use real Claude", "link", () => { engine = "real"; focusField = "#code"; redrawGuide(); }, "engine"));
+      if (DEMO.real_ready) foot.appendChild(button("Use real Claude", "link", () => { engine = "real"; focusField = '[data-k="step"]'; redrawGuide(); }, "engine"));
     }
   }
   if (lastConsole) foot.appendChild(button(showOutput || lastFailed ? "Hide run output" : "Show run output", "link muted", () => { showOutput = !(showOutput || lastFailed); lastFailed = false; redrawGuide(); }, "out"));
@@ -486,7 +501,7 @@ async function runDay(day) {
   if (tab === "howto") tab = "queue";
   running = day; if (S) render(); else showStart();
   try {
-    const data = await api("/api/run", { day, real: engine === "real", code: codeValue });
+    const data = await api("/api/run", { day, real: engine === "real" });
     if (data.console) { lastConsole = data.console; lastFailed = !data.ok; }  // a refused run (a wrong access code) keeps the last output on screen
     if (data.console && day === "day2_no_feed") { noFeedDone = true; keepLocal(NOFEED, "1"); }
     toast(data.message || "Done.", !data.ok);
@@ -547,7 +562,7 @@ function viewHowto() {
   const list = el("ol", "how-steps");
   steps.forEach(([title, body], i) => list.appendChild(add(el("li", ""), el("i", "", i + 1, { "aria-hidden": "true" }), add(el("div", ""), el("h3", "", title), el("p", "", body)))));
   const notes = add(el("div", "how-notes"),
-    add(el("p", ""), el("b", "", "Model. "), document.createTextNode("Runs use an offline stand-in for Claude, free and instant. For the real model, choose Use real Claude in the sidebar and enter the access code; a run then takes about 90 seconds.")),
+    add(el("p", ""), el("b", "", "Model. "), document.createTextNode("Runs use an offline stand-in for Claude, free and instant. For the real model, choose Use real Claude in the sidebar; a run then takes about 90 seconds.")),
     add(el("p", ""), el("b", "", "Your copy. "), document.createTextNode("The demo lives in this browser only. Start over resets it.")));
   const back = button(S ? "Back to the queue" : "Got it", "btn primary", () => { tab = "queue"; if (S) render(); else showStart(); }, "howback");
   return add(el("section", "how"), el("p", "how-lead", "Two days of the bot's work, one step at a time. The buttons are in the sidebar."), list, notes, add(el("p", "go"), back));

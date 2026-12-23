@@ -1,4 +1,4 @@
-"""The hosted demo: memory travels with the browser, signed; real Claude runs need the access code."""
+"""The hosted demo: memory travels with the browser, signed; with a password set, nothing works without it."""
 import pytest
 
 from stockbot import web
@@ -62,8 +62,10 @@ def test_real_runs_need_the_key_the_code_and_stay_within_the_cap(monkeypatch, tm
     monkeypatch.setenv("DEMO_ACCESS_CODE", "right-code")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "not-a-real-key")
     for code in ("", "wrong", None, 5):
-        answer = go(action="run", day="day1", real=True, code=code)
-        assert not answer["ok"] and "access code" in answer["message"] and "bundle" not in answer
+        for action in ("state", "run", "decide", "edit", "publish", "resolve"):
+            answer = go(action=action, day="day1", real=True, code=code)
+            assert not answer["ok"] and answer["locked"] and "password" in answer["message"] and "bundle" not in answer and "state" not in answer
+    assert go(action="state", code="right-code")["ok"] and go(action="state", code="right-code")["demo"]["real_ready"]
     (tmp_path / "meta.json").write_text('{"real_runs": %d}' % web.MAX_REAL_RUNS)
     answer = go(web.pack_state(tmp_path), action="run", day="day1", real=True, code="right-code")
     assert not answer["ok"] and "real runs" in answer["message"] and answer["demo"]["real_runs_left"] == 0

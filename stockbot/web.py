@@ -4,7 +4,8 @@ Same pipeline, same approval functions, same page as 'bot ui'. The one differenc
 function keeps no files between requests, so the memory file and the output folder travel with the visitor's browser
 as one packed blob, signed by the server (HMAC) so it cannot be edited on the way. Each visitor gets a separate demo.
 
-Runs use the offline stand-in unless the visitor gives the access code, so a public link cannot spend the API key.
+When the host sets DEMO_ACCESS_CODE the page asks for that password before anything else, and every request must
+carry it, so a public link cannot spend the API key. Runs use the offline stand-in unless the visitor asks for real Claude.
 Nothing is sent or published anywhere: 'publish' writes the outbox file inside that same blob.
 """
 from __future__ import annotations
@@ -92,6 +93,12 @@ def _meta(work: Path) -> dict:
         return {"real_runs": 0}
 
 
+def locked(body: dict) -> bool:
+    """True when the host set a password and this request does not carry it."""
+    code = os.environ.get("DEMO_ACCESS_CODE", "")
+    return bool(code) and not secrets.compare_digest(str(body.get("code") or "").encode(), code.encode())
+
+
 def real_ready() -> bool:
     return bool(os.environ.get("DEMO_ACCESS_CODE")) and bool(os.environ.get("ANTHROPIC_API_KEY"))
 
@@ -103,11 +110,8 @@ def run(work: Path, pack, config: dict, body: dict) -> dict:
     run_date, folder, drop_feed = choice
     meta = _meta(work)
     if body.get("real"):
-        code = os.environ.get("DEMO_ACCESS_CODE", "")
-        if not real_ready():
+        if not real_ready():  # real runs only behind the password, which handle() has already checked
             return {"ok": False, "message": "Real Claude runs are not switched on for this demo yet. The offline stand-in works."}
-        if not secrets.compare_digest(str(body.get("code") or "").encode(), code.encode()):
-            return {"ok": False, "message": "That access code is not right. The offline stand-in needs no code."}
         if meta["real_runs"] >= MAX_REAL_RUNS:
             return {"ok": False, "message": f"This demo has used its {MAX_REAL_RUNS} real runs. Press Start over to begin again."}
         from .llm import ClaudeLLM
@@ -152,6 +156,8 @@ def handle(body: dict) -> dict:
     action = body.get("action")
     if action not in ("state", "run", "decide", "edit", "publish", "resolve"):
         return {"ok": False, "message": "unknown action"}
+    if locked(body):
+        return {"ok": False, "locked": True, "message": "That password is not right." if body.get("code") else "This demo needs a password."}
     config = load_config()
     config["mcp_data"] = False  # a serverless function should not start child processes; the files are read directly
     pack = load_pack(ROOT / config["pack"])

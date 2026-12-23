@@ -168,7 +168,7 @@ The brief leaves these open; each is one setting in `rules.yaml`.
 | B3 schedule | One command, so any scheduler works; a cron line is below |
 | Stage 2: a new business or a changed rule | One folder (`SKILL.md` and `rules.yaml`), no code. `examples/tidewater-caravans/` is a second business on the same code. Steps: [docs/NEW-BUSINESS.md](docs/NEW-BUSINESS.md) |
 | Approval desk | `uv run bot ui --by Shane --open`: a local page over the same approval functions. [docs/EXTRAS.md](docs/EXTRAS.md) |
-| Hosted demo | https://drive-wholesale-stock-bot.vercel.app, the same page with memory kept in the browser. Real Claude runs need an access code |
+| Hosted demo | https://drive-wholesale-stock-bot.vercel.app, the same page with memory kept in the browser. It asks for a password; runs use an offline stand-in, and Use real Claude switches to the real model |
 
 ```cron
 CRON_TZ=Australia/Brisbane

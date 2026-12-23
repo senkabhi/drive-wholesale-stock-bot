@@ -31,10 +31,10 @@ The same page, hosted: **https://drive-wholesale-stock-bot.vercel.app**
 Click Run Day 1, approve and publish, Run Day 2, then Run Day 2 without the feed. It is the same pipeline and the same approval functions as the command line; `stockbot/web.py` and `api/index.py` are the only extra code.
 
 - **Where memory lives.** A serverless function keeps no files between requests, so the SQLite memory file and the output folder travel with the visitor's browser as one packed blob, signed by the server (HMAC). An edited blob is refused. Each visitor has a separate demo, and Reset starts again. The real deployment for the dealership is the command line with a memory file on disk; this is only a way to try it without installing anything.
-- **Which model.** Runs use the offline stand-in (free, instant, deterministic) unless the visitor ticks Real Claude and gives the access code, so a public link cannot spend the API key. A real run is the full pipeline with Claude and takes about a minute. Each demo is capped at six real runs.
+- **Which model.** Runs use the offline stand-in (free, instant, deterministic) unless the visitor chooses Use real Claude. When the host sets a password the page asks for it on opening and every request must carry it, so a public link cannot spend the API key. A real run is the full pipeline with Claude and takes about a minute. Each demo is capped at six real runs.
 - **What it cannot do.** It sends and publishes nothing: Publish writes the outbox file inside that same blob. The data is the fictional sample data. The MCP server is not used here (a serverless function should not start child processes); the files are read directly.
 
-Host settings (environment variables): `STATE_SECRET` signs the blob, `DEMO_ACCESS_CODE` unlocks real runs, `ANTHROPIC_API_KEY` is the Claude key. To serve the hosted version on your own machine: `uv run python -m stockbot.web`.
+Host settings (environment variables): `STATE_SECRET` signs the blob, `DEMO_ACCESS_CODE` is the password the page asks for (real runs are only on when it is set), `ANTHROPIC_API_KEY` is the Claude key. To serve the hosted version on your own machine: `uv run python -m stockbot.web`.
 
 ## Previews
 
