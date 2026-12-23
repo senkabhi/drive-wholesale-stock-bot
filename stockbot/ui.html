@@ -67,12 +67,20 @@ nav.tabs:empty { display: none; }
 .side .tab .n { min-width: 26px; text-align: center; padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, .08); color: #aab5cd; font-size: 12px; font-weight: 600; }
 .side .tab[aria-current="page"] .n { background: #4361ee; color: #fff; }
 .side .demo { border-top: 1px solid rgba(255, 255, 255, .08); padding-top: 18px; }
-.side .howto { margin: 12px 0 14px; border: 1px solid rgba(255, 255, 255, .1); border-radius: 10px; background: rgba(255, 255, 255, .04); font-size: 13px; color: #aab5cd; }
-.side .howto summary { cursor: pointer; padding: 10px 12px; color: #e6ebf7; font-weight: 600; list-style-position: inside; border-radius: 10px; }
-.side .howto summary:focus-visible { outline: 2px solid #6384ff; outline-offset: 2px; }
-.side .howto ol { margin: 0; padding: 0 12px 4px 30px; display: grid; gap: 6px; line-height: 1.45; }
-.side .howto p { margin: 0; padding: 6px 12px 0; line-height: 1.45; }
-.side .howto p:last-child { padding-bottom: 12px; }
+.side .howlink { display: block; width: 100%; text-align: left; margin: 12px 0 14px; padding: 9px 12px; border: 1px solid rgba(255, 255, 255, .1); border-radius: 9px; background: rgba(255, 255, 255, .04); color: #e6ebf7; font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; transition: background-color .15s ease; }
+.side .howlink::after { content: "\2192"; float: right; color: #8f9bb8; }
+.side .howlink:hover, .side .howlink[aria-current="page"] { background: rgba(99, 132, 255, .16); }
+.side .howlink:focus-visible { outline: 2px solid #6384ff; outline-offset: 2px; }
+.how { margin-top: 20px; max-width: 720px; }
+.how-lead { color: var(--ink-2); font-size: 15.5px; margin-bottom: 20px; }
+.how-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.how-steps li { display: grid; grid-template-columns: 34px 1fr; gap: 14px; align-items: start; padding: 16px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 1px 2px rgba(16, 24, 40, .05); }
+.how-steps i { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--blue); color: #fff; font-style: normal; font-weight: 700; font-size: 14px; }
+.how-steps h3 { font-size: 15.5px; font-weight: 650; margin-bottom: 2px; }
+.how-steps p { color: var(--ink-2); line-height: 1.5; }
+.how-notes { margin-top: 18px; display: grid; gap: 8px; color: var(--ink-2); font-size: 14px; line-height: 1.5; }
+.how-notes b { color: var(--ink); font-weight: 650; }
+.how p.go { margin-top: 22px; }
 .side .meter i { display: block; height: 100%; border-radius: 3px; background: #2fae74; transition: width .3s ease; }
 .side .meter i.q0 { width: 0; } .side .meter i.q1 { width: 25%; } .side .meter i.q2 { width: 50%; } .side .meter i.q3 { width: 75%; } .side .meter i.q4 { width: 100%; }
 .side .btn.primary { background: #4361ee; border-color: #4361ee; box-shadow: 0 4px 14px rgba(82, 115, 242, .35); }
@@ -405,6 +413,7 @@ function showStart() {
   clearChrome(); redrawGuide();
   document.getElementById("biz").textContent = DEMO.business || "Approval desk"; mark(DEMO.business || "Approval desk");
   document.getElementById("bizsub").textContent = DEMO.business ? "Approval desk" : "";
+  if (tab === "howto" && HOSTED) { document.getElementById("title").textContent = "How to use this demo"; document.getElementById("view").replaceChildren(viewHowto()); return; }
   document.getElementById("title").textContent = "To approve";
   const box = add(el("div", "empty"), el("h3", "", "Nothing to approve yet"),
     el("p", "", HOSTED ? "Run Day 1. The bot reads the stock feed, writes the ads and emails, and lists them here for a person to approve." : "Run the bot once from the command line, then refresh."));
@@ -461,21 +470,10 @@ function renderGuide() {
   if (lastConsole) foot.appendChild(button(showOutput || lastFailed ? "Hide run output" : "Show run output", "link muted", () => { showOutput = !(showOutput || lastFailed); lastFailed = false; redrawGuide(); }, "out"));
   if (S || lastConsole) { foot.appendChild(button("Start over", "link muted", () => { if (!guard()) startOver(); }, "over")); }
   const n = done.filter(Boolean).length;
-  const how = el("details", "howto"); how.open = howOpen === null ? !S : howOpen;
-  how.addEventListener("toggle", () => { howOpen = how.open; });
-  const tips = el("ol", "");
-  ["Run Day 1. The bot reads the stock feed and drafts the ads and emails.",
-   "Open a row to read the copy. Approve, edit or reject it. Drafts marked Read first need a look.",
-   "Publish. Approved items go to the outbox, shown under Published. Nothing is sent anywhere.",
-   "Run Day 2. A car sold, a price dropped and three people replied. See For Shane and Decisions.",
-   "Run with no feed. The run stops with an alert and changes nothing.",
-  ].forEach(t => tips.appendChild(el("li", "", t)));
-  add(how, el("summary", "", "How to use this demo"), tips,
-    el("p", "", "Runs use an offline stand-in for Claude. For the real model, choose Use real Claude and enter the access code."),
-    el("p", "", "The demo lives in this browser only. Start over resets it."));
+  const how = button("How to use this demo", "howlink", () => { if (guard()) return; stopEditing(); rejecting = null; tab = "howto"; if (S) render(); else showStart(); }, "howto");
+  if (tab === "howto") how.setAttribute("aria-current", "page");
   box.replaceChildren(add(el("div", "cap"), el("span", "", "Demo"), el("span", "", n + " of 4 done")), add(el("div", "meter"), el("i", "q" + n)), how, list, foot);
 }
-let howOpen = null;  // null: open until the first run, then closed; after that, as the visitor left it
 function startOver() {
   gen++; api.bundle = ""; busy = false; running = "";
   noFeedDone = false; stopEditing(); dropLocal(KEY); dropLocal(NOFEED); S = null; lastConsole = ""; lastFailed = false; showOutput = false; skipApprove = false;
@@ -485,6 +483,7 @@ function startOver() {
 async function runDay(day) {
   if (busy || running) { waitFirst(); return; }
   if (guard()) return;
+  if (tab === "howto") tab = "queue";
   running = day; if (S) render(); else showStart();
   try {
     const data = await api("/api/run", { day, real: engine === "real", code: codeValue });
@@ -525,7 +524,7 @@ function paint() {
   banner.hidden = !S.blocked;
   banner.textContent = S.blocked ? "Publishing is paused: the last run stopped with an alert. " + S.blocked : "";
   const tabs = [["queue", "To approve", c.pending], ["handoffs", "For " + S.owner, c.handoffs], ["published", "Published", c.published], ["decisions", "Decisions", null]];
-  document.getElementById("title").textContent = tabs.find(t => t[0] === tab)[1];
+  document.getElementById("title").textContent = tab === "howto" ? "How to use this demo" : tabs.find(t => t[0] === tab)[1];
   document.getElementById("tabs").replaceChildren(...tabs.map(([key, label, n]) => {
     const b = el("button", "tab", label, { type: "button", "aria-label": label + (n ? ", " + n : ""), "data-k": "tab-" + key });
     if (tab === key) b.setAttribute("aria-current", "page");
@@ -534,8 +533,24 @@ function paint() {
     return b;
   }));
   document.getElementById("bizsub").textContent = "Approval desk";
-  document.getElementById("view").replaceChildren(({ queue: () => viewQueue(), published: () => viewQueue("published"), handoffs: viewHandoffs, decisions: viewDecisions })[tab]());
+  document.getElementById("view").replaceChildren(({ queue: () => viewQueue(), published: () => viewQueue("published"), handoffs: viewHandoffs, decisions: viewDecisions, howto: viewHowto })[tab]());
   document.getElementById("foot").textContent = "Nothing is sent from here. Approved items go to the outbox file.";
+}
+function viewHowto() {
+  const steps = [
+    ["Run Day 1", "The bot reads the stock feed, checks every car against the business rules and drafts the ads and emails. Nothing is published yet."],
+    ["Read and approve", "Open a row to read the copy for each channel. Approve, edit or reject it. Drafts marked Read first need a look before they can be approved."],
+    ["Publish", "Approved items go to the outbox file, shown under Published. Nothing is sent anywhere."],
+    ["Run Day 2", "A car sold, a price dropped and three people replied. Sold cars come down, replies that need a person go to " + (S && S.owner ? "For " + S.owner : "the hand-offs view") + ", and Decisions gives the reason for every choice."],
+    ["Run with no feed", "The stock feed is missing. The run stops with an alert and changes nothing."],
+  ];
+  const list = el("ol", "how-steps");
+  steps.forEach(([title, body], i) => list.appendChild(add(el("li", ""), el("i", "", i + 1, { "aria-hidden": "true" }), add(el("div", ""), el("h3", "", title), el("p", "", body)))));
+  const notes = add(el("div", "how-notes"),
+    add(el("p", ""), el("b", "", "Model. "), document.createTextNode("Runs use an offline stand-in for Claude, free and instant. For the real model, choose Use real Claude in the sidebar and enter the access code; a run then takes about 90 seconds.")),
+    add(el("p", ""), el("b", "", "Your copy. "), document.createTextNode("The demo lives in this browser only. Start over resets it.")));
+  const back = button(S ? "Back to the queue" : "Got it", "btn primary", () => { tab = "queue"; if (S) render(); else showStart(); }, "howback");
+  return add(el("section", "how"), el("p", "how-lead", "Two days of the bot's work, one step at a time. The buttons are in the sidebar."), list, notes, add(el("p", "go"), back));
 }
 function stopEditing() { editing = null; editValues = {}; editError = ""; }
 function dirty() { return Object.keys(editValues).length > 0; }
