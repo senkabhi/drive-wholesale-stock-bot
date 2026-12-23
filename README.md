@@ -177,6 +177,18 @@ CRON_TZ=Australia/Brisbane
 
 A non-zero exit code is the signal to alert on. Approval and publishing stay manual on purpose.
 
+## Going live
+
+What changes between this test and the bot running at Drive Wholesale. Nothing here is built; it is the plan.
+
+- **Publishing.** The outbox stays the hand-over point: a small publisher reads approved lines and posts them, so the approval gate does not move. Meta ads and Instagram posts can go through Meta's own APIs with the dealership's business account. Facebook Marketplace has, as far as I know, no public API for posting a listing, so that channel stays a paste from the outbox by Shane until Meta's current options for dealers are checked. I would rather say that now than promise it.
+- **Email.** Through a transactional provider with the unsubscribe line and a one-click unsubscribe header; replies and unsubscribes come back into `replies.csv` and the unsubscribe log, which the bot already reads.
+- **Where the feed comes from.** The dealer system's export, dropped in a dated folder before the scheduled run. The bot never scrapes.
+- **Cost.** Measured on the brief's data with real Claude calls: US$0.39 for the first day (12 rows, every car new) and US$0.12 for a day with three changes. At that size a month is roughly US$5 to US$12. The cost log shows it per run and per role.
+- **Shane's time.** About 20 drafts on the first day and under 10 on a normal one. Clean drafts are approved in one step; flagged ones are read first.
+- **What to measure first.** How many drafts Shane approves without editing, how many he rejects and why, and how long a new car takes from feed to live ad. Those numbers decide what to tune: the Skill's tone, the allowed wording, or the rules.
+- **First two weeks.** Run it beside the current process with nothing published automatically, compare, then switch on one channel at a time.
+
 ## Not finished
 
 - The pipeline uses the MCP server for reading data only. `log_contact` and `create_handoff` are there for a person's own Claude session; the pipeline writes its own contacts and hand-offs inside the run's single transaction, so a run is still all or nothing.
