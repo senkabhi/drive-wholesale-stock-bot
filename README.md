@@ -31,7 +31,7 @@ Needs Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 uv sync
 cp .env.example .env        # put your own ANTHROPIC_API_KEY in it
 uv run pytest               # 536 tests, no key or network needed
-scripts/three_runs.sh       # the three hand-back runs, results in runs/
+scripts/three_runs.sh demo  # the three hand-back runs into a new folder (runs/ holds the saved outputs)
 ```
 
 Step by step:
@@ -55,7 +55,7 @@ Exit codes: `0` done, `2` a data file is missing or unreadable (nothing drafted)
 
 ## The three runs
 
-`scripts/three_runs.sh` starts from an empty memory and saves each run's console output, report, queue, hand-offs and outbox under `runs/`.
+`scripts/three_runs.sh <folder>` starts from an empty memory and saves each run's console output, report, queue, hand-offs and outbox in that folder. It refuses a folder that already exists, so old results are never mixed with new ones; `runs/` in this repo holds the outputs handed back.
 
 | Run | What | Expected |
 |---|---|---|
@@ -80,7 +80,7 @@ ingest  ->  check rules  ->  decide and match  ->  draft copy  ->  validate  -> 
 
 | Role | Job | Sees | Returns |
 |---|---|---|---|
-| analyst | vets which facts in a description an ad may state; matches watch-list wants ("small SUV") to cars; classifies replies and summarises them for Shane | structured rows | JSON in a fixed schema |
+| analyst | vets which facts in a description an ad may state, and reports a defect a buyer must be told about; matches watch-list wants ("small SUV") to cars; classifies replies and summarises them for Shane | structured rows | JSON in a fixed schema |
 | writer | writes the three ads per car, and the subject and opening of each watch-list email, using the Skill. The list of cars and prices in an email is built by code | only vetted facts and feed fields, never the raw description or raw replies | JSON in a fixed schema |
 | reviewer | checks each finished draft for claims the data does not back | the draft and its source data | pass, or a list of problems |
 

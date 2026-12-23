@@ -28,9 +28,9 @@ It is built to stay on one computer: it listens on 127.0.0.1 only, needs a per-s
 
 The same page, hosted: **https://drive-wholesale-stock-bot.vercel.app**
 
-Click Run Day 1, approve and publish, Run Day 2, then Run Day 2 without the feed. It is the same pipeline and the same approval functions as the command line; `stockbot/web.py` and `api/index.py` are the only extra code.
+Click Run Day 1, approve and publish, Run Day 2, then Run with no feed; "How to use this demo" in the sidebar explains each step. It is the same pipeline and the same approval functions as the command line; `stockbot/web.py` and `api/index.py` are the only extra code.
 
-- **Where memory lives.** A serverless function keeps no files between requests, so the SQLite memory file and the output folder travel with the visitor's browser as one packed blob, signed by the server (HMAC). An edited blob is refused. Each visitor has a separate demo, and Reset starts again. The real deployment for the dealership is the command line with a memory file on disk; this is only a way to try it without installing anything.
+- **Where memory lives.** A serverless function keeps no files between requests, so the SQLite memory file and the output folder travel with the visitor's browser as one packed blob, signed by the server (HMAC). An edited blob is refused. Each visitor has a separate demo, and Start over begins again. The real deployment for the dealership is the command line with a memory file on disk; this is only a way to try it without installing anything.
 - **Which model.** Runs use the offline stand-in (free, instant, deterministic) unless the visitor chooses Use real Claude. When the host sets a password the page asks for it on opening and every request must carry it, so a public link cannot spend the API key. A real run is the full pipeline with Claude and takes about a minute. Each demo is capped at six real runs.
 - **What it cannot do.** It sends and publishes nothing: Publish writes the outbox file inside that same blob. The data is the fictional sample data. The MCP server is not used here (a serverless function should not start child processes); the files are read directly.
 
